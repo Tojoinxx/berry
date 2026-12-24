@@ -1,0 +1,5 @@
+*.csv
+*.xml
+*.sta
+*.mt940
+*sicherung*.json
