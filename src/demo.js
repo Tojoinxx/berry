@@ -18,6 +18,7 @@ function demoState(today) {
     for (let k = 0; k < 2; k++) { const day = d(2 + Math.floor(rnd() * 22)), c = 1200 + Math.round(rnd() * 6000), shop = pick(['Zalando', 'IKEA', 'Decathlon', 'Thalia']); add('pp', day, -c, shop, '', 'Zahlung'); add('pp', day, c, 'Bankgutschrift auf PayPal-Konto', '', 'Bankgutschrift', { hint: 'Umbuchung' }); add('bw', Core.addDays(day, 2), -c, 'PayPal Europe', 'Ihr Einkauf bei ' + shop, L); }
     add('bw', d(10), -(4200 + rnd() * 2500), 'Aral Tankstelle', '', 'Kartenzahlung'); add('bw', d(17), -(900 + rnd() * 1900), 'dm-drogerie markt', '', 'Kartenzahlung'); add('bw', d(14), -(1500 + rnd() * 3000), pick(['Blumen Beispiel', 'M. Muster', 'Kiosk am Eck']), '', 'Überweisung');
   }
+  for (const [k, day, c, shop] of [[13, 6, -2499, 'Cardmarket'], [12, 19, -4990, 'Pokémon Center'], [12, 9, -1850, 'Card Corner Beispiel'], [11, 23, -3275, 'Cardmarket']]) add('rv', Core.shiftMonth(start, k) + '-' + String(day).padStart(2, '0'), c, shop, shop === 'Card Corner Beispiel' ? 'Pokémon Booster' : '', 'CARD PAYMENT');
   S.accounts[0].anchor = { date: today, cents: 164230, at: 1 }; S.accounts[1].anchor = { date: today, cents: 21455, at: 1 }; S.accounts[2].anchor = { date: today, cents: 0, at: 1 }; S.accounts[3].anchor = { date: today, cents: 82040, at: 1 };
   S.assets = [{ id: 'dep', name: 'Depot', values: Array.from({ length: 14 }, (_, i) => ({ date: Core.shiftMonth(start, i) + '-01', cents: 410000 + i * 21500 + Math.round(rnd() * 14000) })) }];
   return S;

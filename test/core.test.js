@@ -224,3 +224,22 @@ test('Falsche Dateien, fremde Kontozeilen und alte Stände', () => {
   const old = { accounts: [{ id: 'r', source: 'revolut', product: 'Aktuell' }], txs: [{ id: '1', fmt: 'revolut', hint: 'Umbuchung', payee: 'Payment from Anna Beispiel' }, { id: '2', fmt: 'revolut', hint: 'Umbuchung', payee: 'Top-up by *1' }] }, n = C.migrate(old), once = JSON.stringify(n);
   assert.deepEqual([n.accounts[0].product, n.txs[0].hint, n.txs[1].hint, n.pots.length], ['Current', '', 'Umbuchung', 5]); assert.equal(JSON.stringify(C.migrate(n)), once);
 });
+
+test('Ähnliche Buchungen: gleicher Händler ja, Personen und Mehrdeutiges nein', () => {
+  const shop = (p, x) => at('rv', D2, -900, p, { type: 'CARD_PAYMENT', ...x });
+  assert.deepEqual(catsOf([shop('Trinkkiosk Mitte', { cat: 'Essen gehen' }), shop('SumUp *Trinkkiosk Bahnhof 12'), at('rv', D2, 300, 'Trinkkiosk Mitte', { type: 'CARD_REFUND' })]), ['Essen gehen', 'Essen gehen', 'Essen gehen']);
+  assert.deepEqual(catsOf([shop('Trinkkiosk Mitte', { cat: 'Essen gehen' }), shop('Trinkkiosk Nord', { cat: 'Lebensmittel' }), shop('Trinkkiosk Bahnhof')])[2], 'Sonstiges?');
+  assert.deepEqual(catsOf([at('bw', D2, -900, 'Maximilian Muster', { type: 'Überweisung', cat: 'Wohnen' }), at('bw', D2, -900, 'Maximilian Beispiel', { type: 'Überweisung' })])[1], 'Sonstiges?');
+});
+test('Eigene Kategorien entstehen von selbst, bleiben umkehrbar und übergehen keine eigene Wahl', () => {
+  const buys = x => [at('rv', '2026-10-02', -2000, 'Cardmarket', x), at('pp', '2026-11-02', -3000, 'Spielekiste', { purpose: 'Pokémon Booster', ...x }), at('bar', '2026-12-02', -500, 'Laden', { fmt: 'hand', purpose: 'Pokémon-Karten', ...x })], base = () => ({ pots: C.defaultPots(), customCats: [], noCats: [] });
+  const s = world([...buys(), at('rv', D2, -700, 'Rewe')], base()); let k = C.categorize(s), th = C.newThemes(s, k); assert.deepEqual(th.map(x => [x.name, x.ids.length, x.ready, x.cents]), [['Pokémon-Karten', 3, true, 5500]]);
+  C.addTheme(s, th[0]); k = C.categorize(s); assert.deepEqual(s.txs.map(t => k.get(t.id)), ['Pokémon-Karten', 'Pokémon-Karten', 'Pokémon-Karten', 'Lebensmittel']); assert.deepEqual(C.newThemes(s, k), []); assert.equal(k.unsure.size, 0);
+  C.renameCat(s, 'Pokémon-Karten', 'Sammlung'); k = C.categorize(s); assert.equal(k.get(s.txs[0].id), 'Sammlung'); assert.deepEqual(C.newThemes(s, k), []);
+  C.removeCat(s, 'Sammlung'); k = C.categorize(s); assert.notEqual(k.get(s.txs[0].id), 'Sammlung'); assert.ok(!C.newThemes(s, k).some(x => x.name === 'Pokémon-Karten'));
+  const own = world(buys({ cat: 'Shopping' }), base()), i = C.newThemes(own, C.categorize(own)); assert.deepEqual(i.map(x => x.ready), [false]); C.addTheme(own, i[0], true); assert.equal(C.categorize(own).get(own.txs[0].id), 'Pokémon-Karten');
+  const two = world(buys().slice(0, 2), base()); assert.deepEqual(C.newThemes(two, C.categorize(two)), []);
+  const old = world([...buys(), at('rv', '2027-09-01', -700, 'Rewe')], base()); assert.deepEqual(C.newThemes(old, C.categorize(old)), []);
+  const free = world(['01', '05', '09', '13', '17'].map(d => at('rv', '2026-12-' + d, -800, 'WOLLSTUBE ' + d, { type: 'CARD_PAYMENT' })), base()); assert.deepEqual(C.newThemes(free, C.categorize(free)).map(x => x.name), ['Wollstube']);
+  const pal = world(['01', '05', '09', '13', '17'].map(d => at('bw', '2026-12-' + d, -800, 'Anna Beispiel', { type: 'Überweisung' })), base()); assert.deepEqual(C.newThemes(pal, C.categorize(pal)), []);
+});

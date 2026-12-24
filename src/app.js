@@ -59,8 +59,10 @@
     for (const t of S.txs) if (t.fmt !== 'hand' && t.date > (latest.get(t.acc) || '')) latest.set(t.acc, t.date);
     const newest = [...latest.values()].sort().at(-1); // ruhige Konten gelten als aktuell, wenn sie kürzlich importiert wurden
     const stale = S.accounts.filter(a => latest.has(a.id) && C.toDay(today) - C.toDay([a.imported || newest, latest.get(a.id)].sort()[1]) > 14).map(a => `${a.name} bis ${full(latest.get(a.id))}`);
-    const k = C.categorize(S), contracts = C.detectContracts(S, k, asOf);
-    D = { today, asOf, stale, cats: k, contracts, av: C.available(S, contracts, asOf), months: C.months(S), unsure: S.txs.filter(t => k.unsure.has(t.id)) };
+    // Oft vorkommende Themen bekommen von selbst eine Kategorie, der Hinweis auf der Übersicht macht es rückgängig
+    let k = C.categorize(S), ideas = C.newThemes(S, k); const ready = ideas.filter(x => x.ready); if (ready.length) { for (const x of ready) C.addTheme(S, x); k = C.categorize(S); ideas = ideas.filter(x => !x.ready); }
+    const contracts = C.detectContracts(S, k, asOf);
+    D = { today, asOf, stale, ideas, cats: k, contracts, av: C.available(S, contracts, asOf), months: C.months(S), unsure: S.txs.filter(t => k.unsure.has(t.id)) };
     if (!month || month !== 'all' && !D.months.includes(month)) month = D.months.at(-1) || today.slice(0, 7);
   }
   // Erfolg wird erst gemeldet, wenn wirklich gespeichert ist. Ein Fehler bleibt sichtbar, bis es klappt.
@@ -96,6 +98,11 @@
     if (all) { const key = C.groupKey(t), match = key.slice(1), sign = Math.sign(t.cents); for (const x of S.txs) if (C.groupKey(x) === key) delete x.cat; S.rules = S.rules.filter(r => !(r.match === match && r.sign === sign)); S.rules.push({ match, sign, cat }); }
     t.cat = cat;
   }
+  const editCat = name => sheet(name, close => {
+    const n = h('input', { value: name, maxLength: 30 }), c = S.customCats.find(x => x.name === name), used = S.txs.filter(t => D.cats.get(t.id) === name).length;
+    return [field('Name', n), h('p.sm.mut.field', {}, `${plural(used, 'Buchung', 'Buchungen')} in dieser Kategorie.${c && c.auto ? ' Neue Buchungen dieser Art kommen von selbst dazu.' : ''}`), h('div.btns', {}, h('button.btn.danger', { onclick: () => { C.removeCat(S, name); close(); commit('Kategorie entfernt, Buchungen neu eingeordnet'); } }, 'Entfernen'),
+      h('button.btn', { onclick: () => { const v = n.value.trim(); if (!v) return toast('Bitte einen Namen angeben.'); if (v !== name && cats().includes(v)) return toast('Diese Kategorie gibt es schon.'); if (v !== name) C.renameCat(S, name, v); if (c) c.isNew = false; close(); commit('Gespeichert'); } }, 'Speichern'))];
+  });
   const sameParty = t => S.txs.filter(x => C.groupKey(x) === C.groupKey(t)).length;
   function openTx(t) {
     const hand = t.fmt === 'hand';
@@ -116,12 +123,12 @@
     const has = id => S.accounts.some(a => a.id === id), first = (S.accounts.find(a => a.kind === 'giro') || S.accounts[0]).id, money = c => (Math.abs(c) / 100).toFixed(2).replace('.', ',');
     const o = old ? { amt: money(old.cents), date: old.date, who: old.payee, what: old.purpose, acc: old.acc, income: old.cents > 0, cat: D.cats.get(old.id), own: ['cat'] } : S.draft || {};
     let saved = false; const shown0 = sheet(old ? 'Eintrag ändern' : 'Eintragen', close => {
-      let income = !!o.income, cat = o.cat || ''; const own = new Set(o.own || []); // own: vom Menschen gesetzt, das Diktat überschreibt es nicht mehr
+      let income = !!o.income, cat = o.cat || ''; const own = new Set(o.own || []), ctx = C.context(S); // own: vom Menschen gesetzt, das Diktat überschreibt es nicht mehr
       const say = h('textarea', { value: o.say || '', rows: 2, placeholder: 'z. B. „Ich habe gerade bei Rewe für 23 Euro 50 eingekauft“', 'aria-label': 'Diktieren oder tippen', autocapitalize: 'sentences' });
       const amt = amountInput(null), who = h('input', { value: o.who || '', placeholder: 'Wo oder von wem?' }), what = h('input', { value: o.what || '', placeholder: 'optional' }), day = h('input', { type: 'date', value: o.date || now(), max: now() }), acc = select(S.accounts.map(a => [a.id, a.name]), has(o.acc) ? o.acc : has(S.entryAcc) ? S.entryAcc : first), pick = h('div'), err = h('p.bad.sm', { role: 'alert' }), whoField = field('Bei wem', who); amt.value = o.amt || '';
       const seg = h('div.seg.gap', { role: 'group', 'aria-label': 'Art' }, [['Ausgabe', false], ['Einnahme', true]].map(([t, v]) => h('button', { onclick: () => { income = v; own.add('income'); drawSeg(); guess(); } }, t))), drawSeg = () => { [...seg.children].forEach((b, i) => b.setAttribute('aria-pressed', String(income === !!i))); whoField.firstChild.textContent = income ? 'Von wem' : 'Bei wem'; };
       const build = () => ({ id: uid(), acc: acc.value, date: day.value, cents: (income ? 1 : -1) * Math.abs(C.parseAmount(amt.value) || 0), payee: who.value.trim() || what.value.trim() || (income ? 'Einnahme' : 'Ausgabe'), purpose: what.value.trim(), type: '', iban: '', creditor: '', fmt: 'hand', at: Date.now() });
-      const drawCat = () => pick.replaceChildren(catPicker(cat, c => { cat = c; own.add('cat'); })), guess = () => { if (own.has('cat')) return; const c = C.autoCategory({ ...build(), cents: income ? 1 : -1 }, { rules: S.rules, own: new Set() }); if (c !== cat || !pick.firstChild) { cat = c; drawCat(); } };
+      const drawCat = () => pick.replaceChildren(catPicker(cat, c => { cat = c; own.add('cat'); })), guess = () => { if (own.has('cat')) return; const c = C.autoCategory({ ...build(), cents: income ? 1 : -1 }, ctx); if (c !== cat || !pick.firstChild) { cat = c; drawCat(); } };
       say.addEventListener('input', () => { const p = C.parseSpoken(say.value, now(), S.accounts); if (p.cents != null) { if (!own.has('amt')) amt.value = money(p.cents); if (!own.has('income')) income = p.cents > 0; } if (!own.has('who')) who.value = p.payee; if (!own.has('what')) what.value = p.purpose; if (!own.has('day')) day.value = p.date; if (p.acc && !own.has('acc')) acc.value = p.acc; drawSeg(); guess(); });
       for (const [k, e] of Object.entries({ amt, who, what, day, acc })) e.addEventListener('input', () => { own.add(k); guess(); });
       drawSeg(); drawCat(); guess();
@@ -199,6 +206,7 @@
   const learned = () => sheet('Gemerkte Zuordnungen', close => {
     const name = h('input', { placeholder: 'Vor- und Nachname', autocomplete: 'off' }), redo = m => { close(); commit(m).then(learned); }, row = (a, b, f) => h('div.row', {}, h('span.mid', {}, h('b', {}, a), h('span.mut.sm', {}, b)), h('button.link', { 'aria-label': a + ' entfernen', onclick: f }, 'Entfernen'));
     return [field('Dein Name, wie er in Überweisungen steht', name), h('p.sm.mut.field', {}, 'Überweisungen unter diesem Namen zählen als Umbuchung zwischen deinen Konten.'), h('button.link', { onclick: () => { if (!C.isPerson(name.value)) return toast('Bitte Vor- und Nachnamen angeben.'); S.self.push(name.value.trim()); redo('Gespeichert'); } }, 'Name hinzufügen'),
+      S.customCats.map(c => h('button.row', { onclick: () => { close(); editCat(c.name); } }, ic(c.name), h('span.mid', {}, h('b', {}, c.name), h('span.mut.sm', {}, c.auto ? 'Eigene Kategorie, von Berry angelegt' : 'Eigene Kategorie')))),
       S.self.map((n, i) => row(n, 'Das bist du', () => { S.self.splice(i, 1); redo('Entfernt'); })), S.rules.map(r => row(r.match, (r.sign > 0 ? 'Eingang' : r.sign < 0 ? 'Ausgang' : 'Beides') + ' → ' + r.cat, () => { S.rules = S.rules.filter(x => x !== r); for (const x of S.txs) if (C.groupKey(x) === (r.sign > 0 ? '+' : '-') + r.match) delete x.cat; redo('Entfernt'); })),
       S.gone.length > 0 && row(plural(S.gone.length, 'gelöschte Buchung', 'gelöschte Buchungen'), 'Kommen bei Importen nicht zurück. Entfernen lässt sie wieder zu.', () => { S.gone = []; redo('Gelöschte Buchungen sind beim nächsten Import wieder dabei'); })];
   });
@@ -280,6 +288,8 @@
     return [
       D.stale.length > 0 && h('div.note', {}, h('b', {}, 'Neue Umsätze fehlen'), h('p', {}, D.stale.join(', ') + (old > 5 ? `. Alle Zahlen gelten für den ${full(D.asOf)}.` : '')), h('button.link', { onclick: openImport }, 'Neue Umsätze importieren')),
       nm && h('div.note', {}, h('b', {}, `Ist „${nm}“ dein eigener Name?`), h('p', {}, 'Dann zählen Überweisungen unter diesem Namen als Umbuchung zwischen deinen Konten und nicht als Einnahme oder Ausgabe.'), h('div.two', {}, h('button.btn.sec', { onclick: () => { S.self.push(nm); commit('Eigene Überweisungen zählen nicht mehr mit'); } }, 'Ja, das bin ich'), h('button.btn.sec', { onclick: () => { S.notSelf.push(nm); commit(); } }, 'Nein'))),
+      S.customCats.filter(c => c.isNew).slice(0, 2).map(c => { const l = S.txs.filter(t => D.cats.get(t.id) === c.name); return h('div.note', {}, h('b', {}, `Neue Kategorie: ${c.name}`), h('p', {}, `${plural(l.length, 'Buchung', 'Buchungen')}, zusammen ${eurR(-l.reduce((s, t) => s + t.cents, 0))}. Berry hat sie angelegt, weil das bei dir öfter vorkommt.`), h('div.two', {}, h('button.btn.sec', { onclick: () => { c.isNew = false; commit(); } }, 'Passt'), h('button.btn.sec', { onclick: () => editCat(c.name) }, 'Ändern'))); }),
+      D.ideas.slice(0, 2).map(x => h('div.note', {}, h('b', {}, `Eigene Kategorie für ${x.name}?`), h('p', {}, `${plural(x.ids.length, 'Buchung passt', 'Buchungen passen')} dazu, zusammen ${eurR(x.cents)}. Du hattest sie schon anders eingeordnet.`), h('div.two', {}, h('button.btn.sec', { onclick: () => { C.addTheme(S, x, true); commit(`${x.name} angelegt`); } }, 'Anlegen'), h('button.btn.sec', { onclick: () => { S.noCats.push(x.name); commit(); } }, 'Nein')))),
       D.unsure.length > 0 && h('div.note', {}, h('b', {}, `${plural(D.unsure.length, 'Buchung', 'Buchungen')} ohne sichere Kategorie`), h('p', {}, 'Ordne sie zu, damit dein Recap stimmt.'), h('button.link', { onclick: () => sortOut() }, 'Jetzt zuordnen')),
       soon.map(c => h('div.note', {}, h('b', {}, `${c.title}: kündbar bis ${full(c.deadline)}`))), rises.map(c => h('div.note', {}, h('b', {}, `${c.title} ist teurer geworden`), h('p', {}, `${eur(-c.cents)} statt ${eur(-(c.cents - c.change))}, ${C.intervalName(c.months)}`))),
       potCard('Deine Töpfe'),

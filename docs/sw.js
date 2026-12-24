@@ -1,5 +1,5 @@
 // Liefert die App aus dem Gerätespeicher, damit sie offline läuft. Andere Anfragen als die App-Dateien werden abgelehnt.
-const H = '36a8fd6bad96', V = 'Berry-' + H, FILES = ['./', 'index.html', 'manifest.webmanifest', 'symbol-180.png', 'symbol-512.png'];
+const H = '8c8d9d1e5378', V = 'Berry-' + H, FILES = ['./', 'index.html', 'manifest.webmanifest', 'symbol-180.png', 'symbol-512.png'];
 const load = f => fetch(new Request(f, { cache: 'reload' })).then(r => { if (!r.ok) throw new Error(f); return r; });
 // Eine neue Version gilt nur, wenn wirklich ihre Seite ankam und keine alte aus einem Zwischenspeicher
 async function page() {
