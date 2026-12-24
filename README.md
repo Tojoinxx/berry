@@ -12,6 +12,7 @@ Private Finanz-App im Browser. Umsätze werden als Datei importiert oder selbst 
 - Keine Server-Komponente, kein Benutzerkonto, keine fremden Bibliotheken, keine Statistik.
 - Die Content-Security-Policy sperrt jeden Abruf aus der App (`connect-src 'none'`) und lässt nur genau das eingebaute Skript laufen.
 - Gespeichert wird mit AES-GCM 256, der Schlüssel entsteht per PBKDF2 (600.000 Runden) aus dem Passwort. Ohne Passwort sind Daten und Sicherungen nicht lesbar.
+- Die sechsstellige PIN entsperrt nur auf dem Gerät, auf dem sie festgelegt wurde. Nach 5 Fehlversuchen wird sie gelöscht und das Passwort ist nötig. Wer den Gerätespeicher auslesen kann, könnte eine PIN schneller durchprobieren als ein gutes Passwort. Sicherungen schützt deshalb immer das Passwort.
 - Der Webspace liefert nur die App-Dateien. Er sieht wie bei jeder Webseite die IP-Adresse beim Laden und bei der Suche nach Updates, aber keine Finanzdaten.
 
 Niemals echte Kontoauszüge oder Sicherungen in dieses Repository legen.
