@@ -30,12 +30,15 @@ const Store = (() => {
     const k = await crypto.subtle.importKey('raw', te.encode(pw.normalize('NFC')), 'PBKDF2', false, ['deriveKey']);
     return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: s, iterations: iter }, k, { name: 'AES-GCM', length: 256 }, extractable, ['encrypt', 'decrypt']);
   }
-  async function seal(state, r) { const iv = crypto.getRandomValues(new Uint8Array(12)), ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, te.encode(JSON.stringify(state)))); return { app: 'finanzen', v: 1, rev: r, iter: ITER, salt: b64(salt), iv: b64(iv), ct: b64(ct) }; }
+  // Schlüssel und Salz gehören zusammen und werden deshalb immer als Paar übergeben
+  async function seal(state, r, key, salt) { const iv = crypto.getRandomValues(new Uint8Array(12)), ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, te.encode(JSON.stringify(state)))); return { app: 'finanzen', v: 1, rev: r, iter: ITER, salt: b64(salt), iv: b64(iv), ct: b64(ct) }; }
   async function open(box, pw, extractable) {
     const s = un64(box.salt), k = await derive(pw, s, box.iter, extractable); let plain;
     try { plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: un64(box.iv) }, k, un64(box.ct)); } catch { throw new Error('Das Passwort stimmt nicht.'); }
     return { state: JSON.parse(td.decode(plain)), k, s };
   }
+  // Alle Schreibvorgänge laufen nacheinander, auch Passwortwechsel und Wiederherstellung
+  const queue = f => chain = chain.catch(() => {}).then(f);
   const valid = b => b && b.app === 'finanzen' && b.v === 1 && [b.salt, b.iv, b.ct].every(x => typeof x === 'string') && b.iter >= 100000 && b.iter <= 5000000;
   return {
     read, valid,
@@ -56,12 +59,17 @@ const Store = (() => {
       try { plain = await unaes(k, un64(box.iv), un64(box.ct)); } catch { await change('pin', () => null); throw Object.assign(gone(), { message: 'Die PIN passt nicht mehr zu diesen Daten. Entsperre die App mit deinem Passwort.' }); }
       await change('pin', x => x && { ...x, fails: 0 }); key = k; salt = un64(box.salt); rev = box.rev; pinSet = true; return JSON.parse(td.decode(plain));
     },
-    async create(pw, state) { salt = crypto.getRandomValues(new Uint8Array(16)); key = await derive(pw, salt, ITER); rev = 1; await write(await seal(state, 1), 0); },
+    async create(pw, state) { salt = crypto.getRandomValues(new Uint8Array(16)); key = await derive(pw, salt, ITER); rev = 1; await write(await seal(state, 1, key, salt), 0); },
     async unlock(pw) { const box = await read(), o = await open(box, pw); key = o.k; salt = o.s; rev = box.rev; return o.state; },
-    save(state) { const snap = JSON.parse(JSON.stringify(state)); return chain = chain.catch(() => {}).then(async () => { const box = await seal(snap, rev + 1); await write(box, rev); rev++; }); },
+    save(state) { const snap = JSON.parse(JSON.stringify(state)); return queue(async () => { const box = await seal(snap, rev + 1, key, salt); await write(box, rev); rev++; }); },
+    flush: () => chain.catch(() => {}),
     // Sicherung übernehmen: erst entschlüsseln, dann ersetzen
-    async restore(box, pw) { if (!valid(box)) throw new Error('Das ist keine Sicherung dieser App.'); const o = await open(box, pw), cur = await read(); box = { ...box, rev: (cur ? cur.rev : 0) + 1 }; await write(box, cur ? cur.rev : 0); key = o.k; salt = o.s; rev = box.rev; return o.state; },
-    async changePassword(pw, state) { const o = [key, salt]; try { salt = crypto.getRandomValues(new Uint8Array(16)); key = await derive(pw, salt, ITER); await this.save(state); await this.dropPin().catch(() => {}); } catch (e) { [key, salt] = o; throw e; } },
+    restore(box, pw) { return queue(async () => { if (!valid(box)) throw new Error('Das ist keine Sicherung dieser App.'); const o = await open(box, pw), cur = await read(); box = { ...box, rev: (cur ? cur.rev : 0) + 1 }; await write(box, cur ? cur.rev : 0); key = o.k; salt = o.s; rev = box.rev; return o.state; }); },
+    // Der neue Schlüssel gilt erst, wenn der neu verschlüsselte Block sicher gespeichert ist. state() liefert den dann aktuellen Stand.
+    async changePassword(old, pw, state) {
+      await this.check(old); const s = rnd(16), k = await derive(pw, s, ITER);
+      await queue(async () => { await write(await seal(state(), rev + 1, k, s), rev); key = k; salt = s; rev++; }); await this.dropPin().catch(() => {});
+    },
     async wipe() { const d = await db(); await new Promise((ok, no) => { const t = d.transaction('s', 'readwrite'); t.objectStore('s').clear(); t.oncomplete = ok; t.onerror = () => no(t.error); }); d.close(); key = null; pinSet = false; }
   };
 })();

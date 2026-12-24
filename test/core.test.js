@@ -112,7 +112,8 @@ test('Prognose, Plan, Vermögen, Recap', () => {
   assert.equal(f.perDay, -300); assert.equal(last.date, '2027-01-20'); assert.equal(last.cents, 100000 + 300000 - 80000 - 31 * 300);
   assert.deepEqual(C.plan(s, c), { income: 300000, fixed: 80000, byCat: { Wohnen: 80000 }, budgets: 20000, rest: 200000 });
   assert.equal(C.netWorth(s, '2026-12-20').total, 610000); assert.equal(C.netWorth(s, '2026-11-15').assets, 500000);
-  const r = C.recap(s, k, c, '2026-11'); assert.equal(r.biggest.payee, 'Miete'); assert.equal(r.a.net, 300000 - 80000 - 9200); assert.equal(r.fixed, 80000);
+  const r = C.recap(s, k, c, '2026-11'); assert.equal(r.biggest.payee, 'Restaurant c'); // Miete ist ein Vertrag und keine Überraschung
+  assert.equal(r.a.net, 300000 - 80000 - 9200); assert.equal(r.fixed, 80000);
 });
 
 test('Diktierte Einträge', () => {
@@ -164,4 +165,62 @@ test('Töpfe Essen und Tanken: Durchschnitt als Vorschlag, diktiertes Tanken lan
   const kurz = { ...s, txs: s.txs.filter(x => x.date >= '2026-11') }; assert.equal(C.potStats(kurz, k, [], '2026-12', '2026-12-20').pots.find(p => p.id === 'essen').basis, false);
   s.pots[1] = { ...s.pots[1], mode: 'fix', cents: 5000 }; assert.equal(C.potStats(s, k, [], '2026-12', '2026-12-20').rest.budget, 200000 - 9000 - 6000);
   assert.deepEqual(g('essen'), [9000, 26000, true]); assert.deepEqual(g('tank'), [6000, 6000, false]); assert.equal(r.rest.budget, 200000 - 32000);
+});
+
+// ---------- Befunde der Durchsicht vom 24.12.2026 ----------
+const ACC = [{ id: 'bw', kind: 'giro', source: '', iban: 'DE02600501010000000001' }, { id: 'tr', kind: 'spar', source: 'traderepublic', iban: '' }, { id: 'rv', kind: 'giro', source: 'revolut', iban: '' }, { id: 'rs', kind: 'spar', source: 'revolut', iban: '' }, { id: 'pp', kind: 'giro', source: 'paypal', iban: '' }, { id: 'bar', kind: 'bar', source: 'bar', iban: '' }];
+const at = (acc, date, cents, payee, x) => mk(date, cents, payee, { acc, type: '', fmt: 'x', ...x }), world = (txs, x) => st(txs, { accounts: structuredClone(ACC), ...x });
+const catsOf = (txs, x) => { const s = world(txs, x), k = C.categorize(s); return txs.map(t => k.get(t.id) + (k.unsure.has(t.id) ? '?' : '')); }, D2 = '2026-12-02';
+
+test('Eigene Überweisungen: nur mit bestätigtem Namen, IBAN oder Anbieter', () => {
+  const self = { self: ['Max Muster'] }, own = () => [at('bw', D2, -50000, 'Max Muster'), at('tr', D2, 50000, 'Incoming transfer from Max Muster')];
+  assert.deepEqual(catsOf(own(), self), ['Umbuchung', 'Umbuchung']); assert.deepEqual(catsOf([at('tr', D2, 1, 'Incoming transfer from MUSTER, MAX')], self), ['Umbuchung']);
+  const s = world(own()), k = C.categorize(s); assert.equal(k.unsure.size, 2); assert.equal(C.selfHint(s, k), 'Max Muster'); s.notSelf = ['Max Muster']; assert.equal(C.selfHint(s, k), '');
+  assert.deepEqual(catsOf([at('tr', D2, -50000, 'Max Muster', { iban: ACC[0].iban }), at('bw', D2, 50000, 'Max Muster')]), ['Umbuchung', 'Umbuchung']);
+  assert.deepEqual(catsOf([at('tr', D2, 50000, 'Incoming transfer from Tim Muster')], self), ['Einkommen?']);
+  assert.deepEqual(catsOf([at('bw', D2, -5000, 'Max Muster'), at('tr', D2, 5000, 'Incoming transfer from Anna Beispiel')], self), ['Umbuchung', 'Einkommen?']);
+  assert.deepEqual(catsOf([at('bw', D2, 2500, 'Anna Beispiel', { purpose: 'Sent from Revolut' }), at('rv', D2, -2500, 'Restaurant Adler', { type: 'CARD_PAYMENT' })]), ['Einkommen?', 'Essen gehen']);
+  assert.deepEqual(catsOf([at('rv', D2, -30000, 'To EUR Urlaub'), at('rs', D2, 30000, 'To EUR Urlaub', { hint: 'Umbuchung' })]), ['Umbuchung', 'Umbuchung']);
+  assert.ok(C.isPerson('Incoming transfer from Max Muster') && !C.isPerson('PayPal Europe') && !C.isPerson('Muster GmbH') && !C.isPerson('Rewe'));
+});
+test('Revolut: Zahlungen von anderen sind keine Aufladung, Sprache des Exports ist egal', () => {
+  const H = 'Type,Product,Started Date,Completed Date,Description,Amount,Fee,Currency,State,Balance\n', r = parse(H + 'TOPUP,Current,2026-12-01 08:00:00,2026-12-01 08:00:00,Payment from Firma GmbH,2500.00,0.00,EUR,COMPLETED,2500.00\nTOPUP,Current,2026-12-02 08:00:00,2026-12-02 08:00:00,Top-up by *1234,50.00,0.00,EUR,COMPLETED,2550.00\n');
+  assert.deepEqual(r.stmts[0].txs.map(t => t.hint), ['', 'Umbuchung']);
+  const de = parse('Art,Produkt,Datum des Beginns,Datum des Abschlusses,Beschreibung,Betrag,Gebühr,Währung,Status,Kontostand\nAufladung,Aktuell,2026-12-02 08:00:00,2026-12-02 08:00:00,Aufladung mit *1234,50.00,0.00,EUR,ABGESCHLOSSEN,2550.00\n'); assert.equal(de.stmts[0].product, 'Current');
+  const old = C.mergeTxs([], r.stmts[0].txs, 'rv', 'revolut', id).added, m = C.mergeTxs(old, de.stmts[0].txs, 'rv', 'revolut', id); assert.deepEqual(m.ask, [{ old: old[1].id, id: m.added[0].id, hand: false }]);
+});
+test('Gehalt vom Restaurant, Kreditkartenabrechnung bleibt offen', () => {
+  assert.deepEqual(catsOf([at('bw', D2, 250000, 'Restaurant Adler GmbH', { purpose: 'Lohn/Gehalt 11/2026' }), at('bw', D2, 250000, 'Stadtwerke Musterstadt', { purpose: 'Gehalt' }), at('bw', D2, 250000, 'Muster GmbH', { purpose: 'Entgelt November' }), at('bw', D2, -500, 'Bank', { purpose: 'Entgeltabschluss' }), at('bw', D2, -120000, 'Bank', { purpose: 'Kreditkartenabrechnung 11/26' })]), ['Einkommen', 'Einkommen', 'Einkommen', 'Gebühren & Steuern', 'Umbuchung?']);
+});
+test('Import: gelöscht bleibt gelöscht, Diktat in anderem Konto wird erfragt, Zwilling nach Name', () => {
+  const a = at('bw', D2, -500, 'Laden'), again = { ...a }; delete again.id;
+  const m = C.mergeTxs([], [again], 'bw', 'x', id, [{ acc: 'bw', k: C.deletedKey(a) }]); assert.deepEqual([m.added.length, m.deleted], [0, 1]);
+  const h = at('bar', D2, -2300, 'Rewe', { fmt: 'hand', cat: 'Lebensmittel', note: 'Fest' }), n = C.mergeTxs([h], [at('rv', D2, -2300, 'REWE Markt')], 'rv', 'revolut', id); assert.equal(n.ask.length, 1);
+  const one = C.joinTxs([h, ...n.added], n.ask[0].old, n.ask[0].id); assert.equal(one.length, 1); assert.deepEqual([one[0].id, one[0].cat, one[0].acc, one[0].note], [h.id, 'Lebensmittel', 'rv', 'Rewe · Fest']);
+  const b = at('bw', '2026-12-20', -500, 'Bäcker', { fmt: 'hand' }), t = C.mergeTxs([b], [at('bw', '2026-12-21', -500, 'Parkhaus Mitte'), at('bw', '2026-12-21', -500, 'Baecker Huber')], 'bw', 'x', id).added; assert.deepEqual(t.map(x => x.id === b.id), [false, true]);
+});
+test('Verträge hängen am eigenen Konto, nicht am letzten Diktat; Monatsende; spätes Gehalt', () => {
+  const ser = (from, n, cents, p, purpose = '') => Array.from({ length: n }, (_, i) => at('bw', C.addMonths(from, i), cents, p, { purpose }));
+  const s = world([...ser('2026-06-01', 6, -80000, 'Hausverwaltung', 'Miete'), at('bar', '2026-12-24', -300, 'Kaffee', { fmt: 'hand' })]); assert.equal(C.detectContracts(s, C.categorize(s), '2026-12-24')[0].active, true);
+  const e = world(['2026-07-31', '2026-08-31', '2026-09-30', '2026-11-02'].map(d => at('bw', d, -50000, 'Vermieter', { purpose: 'Miete' }))); assert.equal(C.detectContracts(e, C.categorize(e), '2026-11-10')[0].next, '2026-11-30');
+  const g = world([...ser('2026-07-28', 5, 250000, 'Firma', 'Gehalt'), ...ser('2026-08-02', 5, -80000, 'Hausverwaltung', 'Miete')]); g.accounts[0].anchor = { date: '2026-12-29', cents: 100000 };
+  const v = C.available(g, C.detectContracts(g, C.categorize(g), '2026-12-29'), '2026-12-29'); assert.deepEqual([v.until, v.free], ['2027-01-28', 20000]);
+});
+test('Prognose zählt PayPal auch ohne Kontostand; Recap vergleicht gleiche Tage und Monate; Extra-Einnahme', () => {
+  const t = []; for (const m of ['2026-09', '2026-10', '2026-11']) for (const [d, c] of [['01', -1000], ['09', -3300], ['23', -700]]) t.push(at('pp', m + '-' + d, c, 'Shop ' + d + m)); const s = world(t); s.accounts[0].anchor = { date: '2026-12-01', cents: 100000 };
+  assert.ok(C.forecast(s, C.categorize(s), [], '2026-12-01', 1).perDay < 0);
+  const r = world([at('bw', '2026-11-05', -1000, 'Rewe'), at('bw', '2026-11-25', -9000, 'Rewe'), at('bw', '2026-12-05', -2000, 'Rewe')]), x = C.recap(r, C.categorize(r), [], '2026-12', '2026-12-10'); assert.deepEqual([x.diff, x.partial], [1000, true]);
+  const y = world([at('bw', '2025-12-05', -1000, 'Rewe'), at('bw', '2026-11-05', -7000, 'Rewe'), at('bw', '2026-12-05', -2000, 'Rewe')]), z = C.recap(y, C.categorize(y), [], '2026', '2026-12-10'); assert.deepEqual([z.diff, z.months, z.a.expense], [1000, 1, 9000]);
+  const p = world([...['2026-09-28', '2026-10-28', '2026-11-28'].map(d => at('bw', d, 300000, 'Firma', { purpose: 'Gehalt' })), at('bw', '2026-12-03', 50000, 'Verkauf', { cat: 'Einkommen' })], { pots: C.defaultPots() }), k = C.categorize(p); assert.equal(C.potStats(p, k, C.detectContracts(p, k, '2026-12-10'), '2026-12', '2026-12-10').income, 350000);
+});
+test('Diktat: Cent nur, wenn sie gemeint sind', () => {
+  const T = '2026-12-24', c = (s, cents, date = T) => { const r = C.parseSpoken(s, T, []); assert.deepEqual([r.cents, r.date], [cents, date], s); };
+  for (const [s, v] of [['Bei H&M für 40 Euro ein T-Shirt gekauft', -4000], ['bei Rewe für 40 Euro eine Pizza', -4000], ['20 Euro zwei Pizzen beim Italiener', -2000], ['Für 20 Euro 3 Pizzen gekauft', -2000], ['Für 20 Euro 12 Brötchen', -2000], ['23 Euro 50 bei Rewe', -2350], ['zwölf Euro fünfzig für Kaffee', -1250], ['3 Euro 5 Cent Brezel', -305], ['Rewe 20 Komma 50 Euro', -2050], ['Ausgabe Rewe 3 Artikel 23,50', -2350], ['20 Euro von Max zurückbekommen', 2000], ['Max hat mir 20 Euro überwiesen', 2000], ['Rückerstattung Zalando 30 Euro', 3000], ['Einnahmen 50 Euro Flohmarkt', 5000], ['Rewe zwanzig', -2000], ['Rewe zwölf fünfzig', -1250], ['Ausgabe Zara Betrag zwanzig', -2000]]) c(s, v);
+  c('Vor 3 Tagen bei Rewe 20 Euro', -2000, '2026-12-21'); c('am 3. Dezember bei Rewe 20 Euro', -2000, '2026-12-03'); c('vor einem Tag Rewe 20 Euro', -2000, '2026-12-23');
+});
+test('Falsche Dateien, fremde Kontozeilen und alte Stände', () => {
+  assert.throws(() => C.parseFile(Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 1]).buffer, 'x.png'), /keine Umsatzdatei/); assert.throws(() => parse('Einkaufszettel\nMilch\nBrot'), /keine Umsätze/);
+  const r = parse('Auftragskonto;Buchungstag;Buchungstext;Verwendungszweck;Beguenstigter/Zahlungspflichtiger;Kontonummer/IBAN;Betrag;Waehrung;Info\nDE02600501010000000001;01.12.26;X;a;A;;-1,00;EUR;gebucht\nDE89370400440532013000;01.12.26;X;a;B;;-2,00;EUR;gebucht\n4111XXXX1111;01.12.26;X;a;C;;-3,00;EUR;gebucht\n'); assert.deepEqual([r.stmts.length, r.skipped], [2, 1]);
+  const old = { accounts: [{ id: 'r', source: 'revolut', product: 'Aktuell' }], txs: [{ id: '1', fmt: 'revolut', hint: 'Umbuchung', payee: 'Payment from Anna Beispiel' }, { id: '2', fmt: 'revolut', hint: 'Umbuchung', payee: 'Top-up by *1' }] }, n = C.migrate(old), once = JSON.stringify(n);
+  assert.deepEqual([n.accounts[0].product, n.txs[0].hint, n.txs[1].hint, n.pots.length], ['Current', '', 'Umbuchung', 5]); assert.equal(JSON.stringify(C.migrate(n)), once);
 });
