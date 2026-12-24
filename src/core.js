@@ -155,6 +155,7 @@ const Core = (() => {
     }
     return done([{ label: 'Trade Republic', txs }], 'traderepublic', { skipped, foreign });
   }
+  const MAIN = /^(current|aktuell|girokonto)$/i, FROM = /^(payment from|zahlung von|überweisung von) /i;
   function revolut(body, col) {
     const c = { type: col('type', 'art'), product: col('product', 'produkt'), start: col('started date', 'datum des beginns', 'startdatum'), end: col('completed date', 'datum des abschlusses', 'abschlussdatum'), text: col('description', 'beschreibung'), amount: col('amount', 'betrag'), fee: col('fee', 'gebuehr'), cur: col('currency', 'waehrung'), state: col('state', 'status'), bal: col('balance', 'kontostand', 'saldo') };
     const by = new Map(); let skipped = 0, pending = 0, foreign = 0;
@@ -165,10 +166,10 @@ const Core = (() => {
       if (g('cur').toUpperCase() !== 'EUR') { foreign++; continue; }
       const date = parseDate(g('end')) || parseDate(g('start')), amt = parseAmount(g('amount'), dec), fee = parseAmount(g('fee'), dec) || 0;
       if (!date || amt == null) { skipped++; continue; }
-      const p = g('product') || 'Current', own = /^(current|aktuell|girokonto)$/i.test(p);
+      let p = g('product') || 'Current'; const own = MAIN.test(p); if (own) p = 'Current'; // deutsche und englische Exporte meinen dasselbe Konto
       const s = by.get(p) || { label: own ? 'Revolut' : 'Revolut ' + p, product: p, kind: own ? 'giro' : 'spar', rows: [], txs: [] }; by.set(p, s);
       const cents = amt - fee; if (!cents) continue;
-      const topup = /top.?up|aufladung/i.test(g('type')), t = { ...base, date, cents, payee: g('text') || g('type'), purpose: '', type: g('type'), hint: topup || !own && !/interest|zinsen/i.test(g('type') + g('text')) ? 'Umbuchung' : /interest|zinsen/i.test(g('type')) ? 'Kapitalerträge' : /atm|bargeld/i.test(g('type')) ? 'Bargeld' : '' };
+      const topup = /top.?up|aufladung/i.test(g('type')) && !FROM.test(g('text')), t = { ...base, date, cents, payee: g('text') || g('type'), purpose: '', type: g('type'), hint: topup || !own && !/interest|zinsen/i.test(g('type') + g('text')) ? 'Umbuchung' : /interest|zinsen/i.test(g('type')) ? 'Kapitalerträge' : /atm|bargeld/i.test(g('type')) ? 'Bargeld' : '' };
       s.txs.push(t); s.rows.push({ at: g('end') || g('start'), bal: parseAmount(g('bal'), dec), date });
     }
     const stmts = [...by.values()].map(({ rows, ...s }) => {
@@ -203,6 +204,7 @@ const Core = (() => {
   function parseCsv(text, manual) {
     const special = !manual && parseSpecial(text); if (special) return special;
     const t = readTable(text), map = manual || t.map;
+    if (!map && (t.rows.length < 2 || (t.rows[t.head] || []).length < 2)) throw new Error('Darin stehen keine Umsätze. Du brauchst den CSV-Export deiner Bank.');
     if (!map) return { needMapping: true, header: t.rows[t.head] || [], sample: t.rows.slice(t.head + 1, t.head + 4) };
     const body = t.rows.slice(t.head + 1), get = (r, k) => map[k] == null ? '' : r[map[k]] || '';
     const dec = guessDecimal(body.flatMap(r => [get(r, 'amount'), get(r, 'debit'), get(r, 'credit')]).filter(Boolean));
@@ -241,8 +243,10 @@ const Core = (() => {
     return finish([{ iban, txs, anchor }], 'csv:' + (t.rows[t.head] || []).map(norm).join('|'), { skipped, pending, foreign }, ibans);
   }
   function finish(stmts, fmt, info, ibans) {
-    if (ibans && Object.keys(ibans).length > 1) // eine Datei, mehrere Konten
+    if (ibans && Object.keys(ibans).length > 1) { // eine Datei, mehrere Konten
+      info = { ...info, skipped: info.skipped + stmts[0].txs.filter(x => !x.own).length };
       stmts = Object.keys(ibans).map(i => ({ iban: i, txs: stmts[0].txs.filter(x => x.own === i), anchor: null }));
+    }
     for (const s of stmts) s.txs = s.txs.map(({ own, bal, ...x }) => ({ ...x, payee: x.payee.replace(/\s+/g, ' ').trim(), purpose: x.purpose.replace(/\s+/g, ' ').trim() }));
     return { stmts, fmt, ...info };
   }
@@ -330,6 +334,7 @@ const Core = (() => {
     if (b[0] === 0x50 && b[1] === 0x4b) throw new Error('Das ist ein ZIP- oder Excel-Archiv. Bitte entpacken bzw. als CSV speichern und die einzelnen Dateien importieren.');
     if (b[0] === 0x25 && b[1] === 0x50) throw new Error('PDF-Auszüge lassen sich nicht zuverlässig lesen. Bitte bei der Bank CSV, CAMT oder MT940 exportieren.');
     const text = decode(buf);
+    if (/[\u0000-\u0008\u000e-\u001f]/.test(text.slice(0, 2000))) throw new Error('Das ist keine Umsatzdatei. Du brauchst den CSV-Export deiner Bank.');
     if (/^\uFEFF?\s*</.test(text)) return parseCamt(text, Parser);
     if (/(^|\n):20:/.test(text) && /\n:61:|\n:62F:/.test(text)) return parseMt940(text);
     return parseCsv(text, mapping);
@@ -361,47 +366,76 @@ const Core = (() => {
     Sonstiges: []
   };
   const hits = (hay, words) => { let best = 0; for (const w of words) if (w.length > best && (' ' + hay + ' ').includes(' ' + w + ' ')) best = w.length; return best; };
+  // Eigener Name (vom Menschen bestätigt, nie geraten): alle Namensteile müssen passen, die Reihenfolge ist egal
+  const LEAD = /^(?:(?:incoming|outgoing|instant|eingehende|ausgehende) )*(?:transfer|payment|(?:echtzeit)?(?:ueberweisung|überweisung)|zahlung) (?:from|to|von|an) /i, TITLE = new Set(['herr', 'herrn', 'frau', 'dr']);
+  const personName = payee => String(payee || '').trim().replace(LEAD, '');
+  const party = payee => norm(personName(payee)).split(' ').filter(w => w && !TITLE.has(w)).sort().join(' ');
+  const isPerson = payee => { const p = party(payee), n = p.split(' ').length; return n >= 2 && n <= 5 && !/\d|\b(gmbh|ag|kg|ug|se|ev|europe|bank|paypal|revolut|trade republic|republic trade)\b/.test(p); };
+  const selfSet = state => new Set((state.self || []).map(party).filter(n => n.includes(' ')));
+  // Vorschlag für die Frage "Bist du das?": gleicher Name auf beiden Seiten oder schon von Hand als Umbuchung eingeordnet
+  function selfHint(state, cats) {
+    const known = selfSet(state), no = new Set((state.notSelf || []).map(party));
+    for (const t of state.txs) {
+      const p = party(t.payee); if (!isPerson(t.payee) || known.has(p) || no.has(p)) continue;
+      if (cats.maybe && cats.maybe.has(t.id) || LEAD.test(t.payee) && cats.get(t.id) === 'Umbuchung') return personName(t.payee);
+    }
+    return '';
+  }
   // Bei Abzügen gilt "Einkommen" nie, bei Gutschriften sonst nur bei eindeutigem Treffer.
   function autoCategory(tx, ctx) {
     const p = norm(tx.payee), all = p + ' | ' + norm(tx.purpose) + ' | ' + norm(tx.type);
     const key = groupKey(tx).slice(1);
     for (const r of ctx.rules) if (r.match === key && (!r.sign || r.sign === Math.sign(tx.cents))) return r.cat;
     if (tx.iban && ctx.own.has(tx.iban)) return 'Umbuchung';
+    if (ctx.self && ctx.self.has(party(tx.payee))) return 'Umbuchung';
     if (tx.hint) return tx.hint;
+    // Gehalt erkennt man am Zweck, auch wenn der Arbeitgeber ein Restaurant oder Stadtwerk ist
+    if (tx.cents > 0 && /\b(lohn|gehalt|arbeitsentgelt|bezuege|salary)\b|(^|\| )entgelt\b(?!.*abschluss)/.test(norm(tx.purpose) + ' | ' + norm(tx.type))) return 'Einkommen';
     let best = null, score = 0;
     for (const c in CATS) {
       if ((c === 'Einkommen' || c === 'Kapitalerträge') && tx.cents < 0) continue;
       const s = Math.max(hits(p, CATS[c]) * 3, hits(all, CATS[c])); // Name des Empfängers zählt mehr als der Verwendungszweck
       if (s > score) { best = c; score = s; }
     }
-    best = best || mccCat(tx.mcc); if (best) return best;
+    best = best || mccCat(tx.mcc);
+    if (best === 'Umbuchung' && /\bkreditkartenabrechnung\b/.test(all) && ctx.unsure) ctx.unsure.add(tx.id); // ohne die Umsätze der Karte wären das echte Ausgaben
+    if (best) return best;
     if (ctx.unsure) ctx.unsure.add(tx.id);
     return tx.cents > 0 ? 'Einkommen' : 'Sonstiges';
   }
   function categorize(state) {
-    const ctx = { rules: state.rules, own: new Set(state.accounts.map(a => a.iban).filter(Boolean)), unsure: new Set() };
+    const ctx = { rules: state.rules, self: selfSet(state), own: new Set(state.accounts.map(a => a.iban).filter(Boolean)), unsure: new Set() };
     const out = new Map(); for (const t of state.txs) out.set(t.id, t.cat || autoCategory(t, ctx));
     const fixed = new Set(state.txs.filter(t => t.cat).map(t => t.id));
     out.toSaving = new Map(); // Abgänge vom Alltagskonto auf ein eigenes Sparkonto
     const kind = new Map(state.accounts.map(a => [a.id, a.kind])), accOf = new Map(state.txs.map(t => [t.id, t.acc]));
-    for (const [id, other] of transferPairs(state)) if (!fixed.has(id)) {
+    const pairs = transferPairs(state); out.maybe = pairs.maybe;
+    for (const [id, other] of pairs) if (!fixed.has(id)) {
       if (kind.get(accOf.get(id)) !== 'spar' && kind.get(accOf.get(other)) === 'spar') out.toSaving.set(id, accOf.get(other));
       out.set(id, 'Umbuchung'); ctx.unsure.delete(id); }
     out.unsure = ctx.unsure; // nur geraten: soll der Mensch zuordnen
     return out;
   }
-  // Geld zwischen eigenen Konten: gleicher Betrag mit umgekehrtem Vorzeichen, wenige Tage Abstand, und eine Seite nennt den Anbieter der anderen.
+  // Geld zwischen eigenen Konten: gleicher Betrag mit umgekehrtem Vorzeichen, wenige Tage Abstand, und ein Beleg dafür:
+  // eine Seite nennt den Anbieter der anderen, trägt den bestätigten eigenen Namen oder die eigene IBAN. Nur gleiche Namen reichen für einen Vorschlag (maybe).
   // So zählt ein PayPal-Kauf nur einmal, obwohl er bei PayPal und als Lastschrift bei der Bank steht.
   const PROVIDER = { paypal: /\bpaypal\b/, revolut: /\brevolut\b/, traderepublic: /\btrade republic\b/ };
   function transferPairs(state) {
     const src = new Map(state.accounts.map(a => [a.id, a.source || ''])), byAmount = new Map(), out = new Map();
     for (const t of state.txs) { const k = Math.abs(t.cents); byAmount.has(k) ? byAmount.get(k).push(t) : byAmount.set(k, [t]); }
-    const names = (t, other) => { const p = PROVIDER[src.get(other.acc)]; return !!p && p.test(norm(t.payee + ' ' + t.purpose)); };
+    const self = selfSet(state), own = new Set(state.accounts.map(a => a.iban).filter(Boolean)), card = t => /\bcard\b|karte/i.test(String(t.type || '').replace(/_/g, ' ')) || !!t.mcc;
+    const sure = t => self.has(party(t.payee)) || !!t.iban && own.has(t.iban), neutral = t => sure(t) || t.hint === 'Umbuchung';
+    const names = (t, other) => { const p = PROVIDER[src.get(other.acc)]; return !!p && (p.test(norm(t.payee)) || neutral(other) && p.test(norm(t.purpose))); }; // "Sent from Revolut" im Zweck allein beweist nichts
+    const same = (a, b) => !!party(a.payee) && party(a.payee) === party(b.payee);
+    const proof = (a, b) => names(a, b) || names(b, a) || sure(a) && (neutral(b) || same(a, b)) || sure(b) && (neutral(a) || same(a, b)) || !!src.get(a.acc) && src.get(a.acc) === src.get(b.acc) && same(a, b) && (a.hint === 'Umbuchung' || b.hint === 'Umbuchung');
+    out.maybe = new Map();
     for (const list of byAmount.values()) {
       const pairs = [];
       for (const a of list) if (a.cents < 0) for (const b of list) if (b.cents > 0 && a.acc !== b.acc) {
         const gap = toDay(a.date) - toDay(b.date), pp = src.get(b.acc) === 'paypal'; // PayPal bucht sofort gut, die Bank zieht Tage später ab
-        if (!(gap >= -5 && gap <= (pp ? 12 : 3)) || !(names(a, b) || names(b, a))) continue;
+        if (!(gap >= -5 && gap <= (pp ? 12 : 3)) ) continue;
+        if (card(a) && !names(a, b)) continue;
+        if (!proof(a, b)) { if (same(a, b) && !card(b)) { out.maybe.set(a.id, b.id); out.maybe.set(b.id, a.id); } continue; }
         if (pp && b.hint !== 'Umbuchung') continue;
         pairs.push([Math.abs(gap), a.id, b.id]);
       }
@@ -413,24 +447,42 @@ const Core = (() => {
   // ---------- Import ohne Doppelte ----------
   const fullKey = t => [t.date, t.cents, norm(t.payee), norm(t.purpose)].join('|');
   const coarse = t => t.date + '|' + t.cents;
-  function mergeTxs(existing, incoming, accId, fmt, newId) {
+  const words = t => new Set(norm(t.payee + ' ' + (t.purpose || '')).split(' ').filter(w => w.length > 2)), shares = (a, b) => { const w = words(b); return [...words(a)].some(x => w.has(x)); };
+  const deletedKey = t => t.ref ? t.ref + '|' + t.cents : fullKey(t);
+  // gone: von Hand gelöschte Buchungen, die ein überlappender Export nicht zurückbringen soll.
+  // ask: Paare, die vermutlich dieselbe Zahlung sind (Diktat in anderem Konto, geänderter Text). Entscheiden muss der Mensch.
+  function mergeTxs(existing, incoming, accId, fmt, newId, gone = []) {
+    const dead = new Map(); for (const g of gone) if (g.acc === accId) dead.set(g.k, (dead.get(g.k) || 0) + 1); let deleted = 0;
     const refs = new Set(existing.filter(t => t.acc === accId && t.ref).map(t => t.ref + '|' + t.cents));
     const mine = existing.filter(t => t.acc === accId), same = new Map(), other = new Map(), inc = (m, k) => m.set(k, (m.get(k) || 0) + 1);
     for (const t of mine) if (!t.ref || !incoming.some(x => x.ref)) if (t.fmt === 'hand') continue; else t.fmt === fmt ? inc(same, fullKey(t)) : inc(other, coarse(t));
     const added = [], replaced = []; let dup = 0;
     const hand = mine.filter(t => t.fmt === 'hand'); // selbst eingetragen oder diktiert: die echte Buchung ersetzt den Eintrag und übernimmt dessen Angaben
+    const near = (t, h) => h.cents === t.cents && toDay(t.date) - toDay(h.date) >= -1 && toDay(t.date) - toDay(h.date) <= 5;
     for (const t of incoming) {
+      if (dead.get(deletedKey(t)) > 0) { dead.set(deletedKey(t), dead.get(deletedKey(t)) - 1); deleted++; continue; }
       if (t.ref) { const k = t.ref + '|' + t.cents; if (refs.has(k)) { dup++; continue; } refs.add(k); }
       const f = fullKey(t), c = coarse(t);
       if (same.get(f) > 0) { same.set(f, same.get(f) - 1); dup++; continue; }
       if (other.get(c) > 0) { other.set(c, other.get(c) - 1); dup++; continue; } // gleiche Buchung aus anderem Dateiformat
-      const twin = hand.filter(h => h.cents === t.cents && !replaced.includes(h.id) && toDay(t.date) - toDay(h.date) >= -1 && toDay(t.date) - toDay(h.date) <= 5)
-        .sort((x, y) => Math.abs(toDay(t.date) - toDay(x.date)) - Math.abs(toDay(t.date) - toDay(y.date)))[0];
+      const twin = hand.filter(h => near(t, h) && !replaced.includes(h.id) && (shares(t, h) || !incoming.some(x => x !== t && near(x, h) && shares(x, h))))
+        .sort((x, y) => shares(t, y) - shares(t, x) || Math.abs(toDay(t.date) - toDay(x.date)) - Math.abs(toDay(t.date) - toDay(y.date)))[0];
       const keep = twin ? { id: twin.id, ...(twin.cat ? { cat: twin.cat } : {}), note: [twin.payee, twin.purpose, twin.note].filter(Boolean).join(' · ') } : { id: newId() };
       if (twin) replaced.push(twin.id);
       added.push({ ...t, ...keep, acc: accId, fmt });
     }
-    return { added, dup, replaced };
+    const ask = [], used = new Set(), left = mine.filter(t => t.fmt === fmt && !t.ref && same.get(fullKey(t)) > 0), others = existing.filter(t => t.acc !== accId && t.fmt === 'hand');
+    for (const t of added) if (!replaced.includes(t.id)) {
+      const o = (!t.ref && left.find(x => !used.has(x.id) && coarse(x) === coarse(t))) || others.find(x => !used.has(x.id) && near(t, x) && shares(t, x));
+      if (o) { used.add(o.id); ask.push({ old: o.id, id: t.id, hand: o.fmt === 'hand' }); }
+    }
+    return { added, dup, replaced, deleted, ask };
+  }
+  // Beide sind dieselbe Zahlung: die Bankbuchung bleibt und übernimmt Kennung, Kategorie und Notiz der alten
+  function joinTxs(txs, oldId, id) {
+    const o = txs.find(t => t.id === oldId), t = txs.find(x => x.id === id); if (!o || !t) return txs;
+    const note = (o.fmt === 'hand' ? [o.payee, o.purpose, o.note] : [o.note]).filter(Boolean).join(' · ');
+    return txs.filter(x => x !== o).map(x => x === t ? { ...t, id: o.id, ...(o.cat ? { cat: o.cat } : {}), ...(note ? { note } : {}) } : x);
   }
 
   // ---------- Diktierte Einträge ----------
@@ -445,34 +497,41 @@ const Core = (() => {
       return n + small(w);
     };
   })();
+  const MONTHS = ['januar', 'februar', 'märz', 'april', 'mai', 'juni', 'juli', 'august', 'september', 'oktober', 'november', 'dezember'];
   function parseSpoken(input, today, accounts = []) {
-    let s = ' ' + String(input).replace(/\s+/g, ' ').trim().replace(/[.!?]+$/, '') + ' ', cents = null;
+    let s = ' ' + String(input).replace(/\s+/g, ' ').trim().replace(/[.!?]+$/, '') + ' ', cents = null; s = s.replace(/(\d)\s+komma\s+(\d{1,2})(?!\d)/gi, '$1,$2');
     const D = '\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?', W = '[a-zäöüß]+', cut = m => { s = s.slice(0, m.index) + ' , ' + s.slice(m.index + m[0].length); };
     const val = x => /\d/.test(x) ? parseAmount(x) : Number.isNaN(NUM(x)) ? null : NUM(x) * 100;
-    const kind = /\b(einnahme|eingenommen|bekommen|erhalten|verdient|gehalt|gutschrift|erstattet|erstattung)\b/i.test(s) ? 1 : -1;
+    const kind = /\b(einnahmen?|zurückbekommen|zurückerhalten|rückerstattung|hat mir\b.*(?:überwiesen|gegeben|geschickt|gezahlt)|eingenommen|bekommen|erhalten|verdient|gehalt|gutschrift|erstattet|erstattung)\b/i.test(s) ? 1 : -1;
     // Datum zuerst, damit "am 3.12." nicht als Betrag gilt
     let date = today, m;
     if ((m = s.match(/\b(?:am |vom )?(\d{1,2})\.\s?(\d{1,2})\.(\d{4}|\d{2})?(?=\s)/i))) {
       const y = +today.slice(0, 4), d = parseDate(`${m[1]}.${m[2]}.${m[3] || y}`);
       if (d) { date = !m[3] && d > today ? parseDate(`${m[1]}.${m[2]}.${y - 1}`) || d : d; cut(m); }
+    } else if ((m = s.match(new RegExp('\\b(?:am |vom )?(\\d{1,2})\\.?\\s?(' + MONTHS.join('|') + ')(?:\\s(\\d{4}))?(?=[\\s,])', 'i')))) {
+      const mo = MONTHS.indexOf(m[2].toLowerCase()) + 1, y = +today.slice(0, 4), d = parseDate(`${m[1]}.${mo}.${m[3] || y}`);
+      if (d) { date = !m[3] && d > today ? parseDate(`${m[1]}.${mo}.${y - 1}`) || d : d; cut(m); }
+    } else if ((m = s.match(/\bvor (\d{1,2}|[a-zäöüß]+) tag(?:en)?\b/i)) && (/^\d|^eine[mn]$/i.test(m[1]) || NUM(m[1]) > 0)) { date = addDays(today, -(/^\d/.test(m[1]) ? +m[1] : /^eine[mn]$/i.test(m[1]) ? 1 : NUM(m[1]))); cut(m);
     } else if ((m = s.match(/\b(vorgestern|gestern|heute)\b/i))) { date = addDays(today, { vorgestern: -2, gestern: -1, heute: 0 }[m[1].toLowerCase()]); cut(m); }
     else if ((m = s.match(/\b(?:am |letzten )?(sonntag|montag|dienstag|mittwoch|donnerstag|freitag|samstag)\b/i))) {
       const w = ['sonntag', 'montag', 'dienstag', 'mittwoch', 'donnerstag', 'freitag', 'samstag'].indexOf(m[1].toLowerCase()), now = (toDay(today) + 4) % 7; date = addDays(today, -(((now - w) + 7) % 7 || 7)); cut(m);
     }
-    for (const re of [`(${D}|${W})\\s*(?:€|euro)\\s*(?:und\\s+)?(\\d{1,2}|${W})?(?:\\s*cent)?(?=\\s)`, `(${D})\\s*cent\\b`, `betrag\\s+(?:von\\s+)?(${D})`, `(?:€)\\s*(${D})`, `(${D})`]) {
+    for (const re of [`(${D}|${W})\\s*(?:€|euro)\\s*(?:und\\s+)?(\\d{1,2}|${W})?(?:\\s*cent)?(?=\\s)`, `(${D})\\s*cent\\b`, `betrag\\s+(?:von\\s+)?(${D}|${W})`, `(?:€)\\s*(${D})`, `(\\d+,\\d{2})(?!\\d)`, `(${D})`]) {
       m = s.match(new RegExp('(?:\\b(?:für|fuer|betrag|von|über)\\s+)?' + re, 'i')); if (!m) continue;
       let c = val(m[1]); if (c == null) continue;
       if (/cent/.test(re) && !/euro/.test(re)) c = Math.round(c / 100);
-      else if (/euro/.test(re) && m[2]) { const x = val(m[2]); if (x != null && x < 10000 && c % 100 === 0) c += x / 100; else m[0] = m[0].slice(0, m[0].toLowerCase().lastIndexOf(m[2].toLowerCase())); }
+      else if (/euro/.test(re) && m[2]) { const x = val(m[2]); const said = /cent\s*$/i.test(m[0]), rest = s.slice(m.index + m[0].length); // "40 Euro zwei Lampen" sind keine 40,02
+        if (x != null && x < 10000 && c % 100 === 0 && (said || x >= 1000 && /^\s*(?:$|[,;]|(?:gekauft|eingekauft|bezahlt|gezahlt|ausgegeben|bekommen|erhalten|sachen|etwas|was|bei|beim|im|in|für|mit|per|von|vom|am|an|und|gestern|heute)\b)/i.test(rest))) c += x / 100; else m[0] = m[0].slice(0, m[0].toLowerCase().lastIndexOf(m[2].toLowerCase())); }
       cents = c; cut(m); break;
     }
+    if (cents == null) for (const w of s.matchAll(/[a-zäöüß]+/gi)) if (NUM(w[0]) >= 10) { const c = s.slice(w.index + w[0].length).match(/^ ([a-zäöüß]+)/i), x = c ? NUM(c[1]) : 0; cents = NUM(w[0]) * 100 + (x >= 10 && x < 100 ? x : 0); if (x >= 10 && x < 100) w[0] += c[0]; cut(w); break; } // "Rewe zwanzig", "zwölf fünfzig"
     let acc = null;
     for (const a of [...accounts].sort((x, y) => y.name.length - x.name.length)) {
       const words = [a.name, ({ paypal: 'PayPal', revolut: 'Revolut', traderepublic: 'Trade Republic' })[a.source], /bw.?bank/i.test(a.name) ? 'BW Bank' : ''].filter(Boolean).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[ -]/g, '[ -]?'));
       m = s.match(new RegExp('(?:\\b(?:mit|per|über|von|vom|aufs?|konto)\\s+)(?:meinem |meiner |dem |der |konto )?(?:' + words.join('|') + ')(?=[\\s,])', 'i')); if (m) { acc = a.id; cut(m); break; }
     }
     if (!acc && (m = s.match(/\b(?:in )?bar(?:geld)?(?: bezahlt)?\b/i))) { const a = accounts.find(x => x.source === 'bar'); if (a) { acc = a.id; cut(m); } }
-    const tidy = x => (x || '').replace(/\b(ich|habe|hab|hatte|gerade|grade|eben|gekauft|eingekauft|bezahlt|gezahlt|ausgegeben|ausgabe|einnahme|bekommen|erhalten|eingenommen|betrag|sachen|etwas|was|war|waren|für|fuer|und|euro|cent|mir|einen?|noch|an)\b/gi, ' ').replace(/[,;:]/g, ' ').replace(/\s+/g, ' ').trim();
+    const tidy = x => (x || '').replace(/\b(ich|ausgaben|einnahmen|zurückbekommen|zurückerhalten|hat|überwiesen|gegeben|geschickt|habe|hab|hatte|gerade|grade|eben|gekauft|eingekauft|bezahlt|gezahlt|ausgegeben|ausgabe|einnahme|bekommen|erhalten|eingenommen|betrag|sachen|etwas|was|war|waren|für|fuer|und|euro|cent|mir|einen?|noch|an)\b/gi, ' ').replace(/[,;:]/g, ' ').replace(/\s+/g, ' ').trim();
     let payee = '', purpose = '';
     if ((m = s.match(/\b(?:bei der|bei dem|bei|beim|im|vom|von|in der)\s+(.+?)(?=\s+(?:für|fuer|habe|hab|gekauft|eingekauft|bezahlt|gezahlt|ausgegeben|bekommen|erhalten|betrag)\b|[,;]|\s*$)/i))) { payee = tidy(m[1]); cut(m); purpose = tidy(s); }
     else payee = tidy(s);
@@ -515,12 +574,14 @@ const Core = (() => {
     return out.map(c => c.sort((a, b) => a.date < b.date ? -1 : 1));
   }
   function detectContracts(state, cats, asOf) {
-    const groups = new Map(), out = [], used = new Set();
+    const groups = new Map(), out = [], used = new Set(), seen = new Map();
+    // Ob ein Vertrag noch läuft, zeigt nur das eigene Konto: ein Diktat oder ein neuerer Export eines anderen Kontos sagt darüber nichts
+    for (const t of state.txs) if (t.fmt !== 'hand' && t.date <= asOf && t.date > (seen.get(t.acc) || '')) seen.set(t.acc, t.date);
+    const upTo = id => { const a = state.accounts.find(x => x.id === id), d = seen.get(id) || asOf; return a && a.anchor && !a.anchor.manual && a.anchor.date > d && a.anchor.date <= asOf ? a.anchor.date : d; };
     const build = (txs, months, manual) => {
       const last = txs[txs.length - 1], prev = txs[txs.length - 2], dom = Math.round(median(txs.slice(-6).map(t => +t.date.slice(8))));
-      let next = addMonths(last.date, months, dom);
-      if (toDay(next) - toDay(last.date) < months * 30 - 16) next = addMonths(last.date, months + 1, dom);
-      const active = toDay(next) + Math.max(10, months * 3) >= toDay(asOf);
+      const aim = toDay(last.date) + months * 30.44, next = [-1, 0, 1].map(i => addMonths(last.date, months + i, dom)).sort((x, y) => Math.abs(toDay(x) - aim) - Math.abs(toDay(y) - aim))[0]; // der übliche Tag, der dem Turnus am nächsten liegt
+      const active = toDay(next) + Math.max(10, months * 3) >= toDay(upTo(last.acc));
       txs.forEach(t => used.add(t.id));
       out.push({ key: txs[0].id, ids: txs.map(t => t.id), payee: last.payee, cat: cats.get(last.id), months, cents: last.cents, first: txs[0].date, last: last.date, next, active, manual: !!manual, transfer: cats.get(last.id) === 'Umbuchung', change: prev && prev.cents !== last.cents ? last.cents - prev.cents : 0, perMonth: Math.round(last.cents / months), acc: last.acc });
     };
@@ -565,8 +626,8 @@ const Core = (() => {
   function available(state, contracts, asOf) {
     const accs = state.accounts.filter(a => a.kind !== 'spar'), ids = new Set(accs.map(a => a.id));
     const known = accs.filter(a => a.anchor), monthEnd = asOf.slice(0, 7) + '-' + lastOfMonth(asOf.slice(0, 7));
-    const salary = contracts.filter(c => c.cents > 0 && c.active && !c.hidden && c.months === 1 && c.cat === 'Einkommen' && ids.has(c.acc)).sort((a, b) => b.cents - a.cents)[0];
-    const pay = salary && upcoming([salary], asOf, addMonths(asOf, 2))[0];
+    const salary = contracts.filter(c => c.cents > 0 && c.active && !c.hidden && c.months === 1 && c.cat !== 'Kapitalerträge' && isIncome(state, c.cat) && ids.has(c.acc)).sort((a, b) => b.cents - a.cents)[0];
+    const pay = salary && upcoming([salary], asOf, addMonths(asOf, 2)).find(x => !x.late); // verspätetes Gehalt: vorsichtig bis zum nächsten rechnen
     const until = pay ? pay.date : addDays(monthEnd, 1);
     const due = upcoming(contracts.filter(c => ids.has(c.acc) && c.cents < 0), asOf, addDays(until, -1));
     const balance = known.reduce((s, a) => s + balanceAt(state, a, asOf), 0), fixed = due.reduce((s, x) => s + x.cents, 0);
@@ -610,19 +671,27 @@ const Core = (() => {
     return { months: list, byCat };
   }
 
-  function recap(state, cats, contracts, period) {
-    const prev = period.length === 4 ? String(+period - 1) : shiftMonth(period, -1), a = periodStats(state, cats, period), b = periodStats(state, cats, prev);
+  // Verglichen wird nur Gleiches: ein laufender Monat mit denselben Tagen des Vormonats, ein Jahr nur über Monate, die beide Jahre haben.
+  function recap(state, cats, contracts, period, asOf = '9999-12-31') {
+    const prev = period.length === 4 ? String(+period - 1) : shiftMonth(period, -1), a = periodStats(state, cats, period), year = period.length === 4, running = asOf.startsWith(period);
+    const day = asOf.slice(8), last = !year && running && +day >= lastOfMonth(period) ? '31' : day, have = new Set(state.txs.map(t => t.date.slice(0, 7))), both = m => have.has(period + '-' + m) && have.has(prev + '-' + m);
+    const keep = t => { const mine = t.date.startsWith(period); if (!mine && !t.date.startsWith(prev)) return false; if (!year) return mine || !running || t.date.slice(8) <= last; const m = t.date.slice(5, 7); return both(m) && (!running || t.date.slice(5) <= asOf.slice(5)); };
+    const cut = { ...state, txs: state.txs.filter(keep) }, b = periodStats(cut, cats, prev), ca = year ? periodStats(cut, cats, period) : a, n = year ? new Set(cut.txs.map(t => t.date.slice(5, 7))).size : 0, partial = year ? running || n < 12 : running && last !== '31';
     const spend = state.txs.filter(t => t.date.startsWith(period) && t.cents < 0 && !isIncome(state, cats.get(t.id)) && cats.get(t.id) !== SAVE && cats.get(t.id) !== 'Umbuchung');
     const shops = {}; for (const t of spend) { const k = groupKey(t).slice(1).split('|')[0], s = shops[k] = shops[k] || { name: t.payee, n: 0, cents: 0 }; s.n++; s.cents -= t.cents; }
-    const list = Object.values(shops), changes = [...new Set([...Object.keys(a.byCat), ...Object.keys(b.byCat)])].map(c => ({ cat: c, diff: (a.byCat[c] || 0) - (b.byCat[c] || 0) })).sort((x, y) => Math.abs(y.diff) - Math.abs(x.diff));
-    return { period, prev, a, b: b.count ? b : null, rate: a.income > 0 ? a.net / a.income : null, biggest: [...spend].sort((x, y) => x.cents - y.cents)[0] || null,
+    const list = Object.values(shops), changes = [...new Set([...Object.keys(ca.byCat), ...Object.keys(b.byCat)])].map(c => ({ cat: c, diff: (ca.byCat[c] || 0) - (b.byCat[c] || 0) })).sort((x, y) => Math.abs(y.diff) - Math.abs(x.diff));
+    const inCon = new Set(contracts.filter(c => !c.hidden).flatMap(c => c.ids)), once = spend.filter(t => !inCon.has(t.id)), first = new Map(); for (const t of state.txs) if (!first.has(t.acc) || t.date < first.get(t.acc)) first.set(t.acc, t.date);
+    return { period, prev, a, b: b.count ? b : null, diff: ca.expense - b.expense, partial, months: n, rate: a.income > 0 ? a.net / a.income : null, biggest: [...(once.length ? once : spend)].sort((x, y) => x.cents - y.cents)[0] || null,
       frequent: [...list].sort((x, y) => y.n - x.n || y.cents - x.cents)[0] || null, top: Object.entries(a.byCat).filter(x => x[1] > 0).sort((x, y) => y[1] - x[1]), changes,
-      newContracts: contracts.filter(c => !c.hidden && !c.transfer && c.first.startsWith(period)), fixed: spend.filter(t => contracts.some(c => !c.hidden && c.ids.includes(t.id))).reduce((s, t) => s - t.cents, 0) };
+      newContracts: contracts.filter(c => !c.hidden && !c.transfer && c.first.startsWith(period) && toDay(c.first) - toDay(first.get(c.acc)) > c.months * 31 + 5), // sonst beginnt nur der Import, nicht der Vertrag
+      fixed: spend.filter(t => contracts.some(c => !c.hidden && c.ids.includes(t.id))).reduce((s, t) => s - t.cents, 0) };
   }
 
   // Prognose: bekannte Verträge und Gehälter an ihrem Termin, übrige Ausgaben als Tagesdurchschnitt der letzten vollen Monate
   function forecast(state, cats, contracts, asOf, nMonths) {
-    const accs = state.accounts.filter(a => a.kind !== 'spar' && a.anchor), ids = new Set(accs.map(a => a.id)); if (!accs.length) return null;
+    const accs = state.accounts.filter(a => a.kind !== 'spar' && a.anchor), ids = new Set(state.accounts.filter(a => a.kind !== 'spar' && a.kind !== 'bar').map(a => a.id)); if (!accs.length) return null;
+    // Auch Konten ohne Kontostand geben Geld aus (PayPal zieht es später von der Bank ein). Bar zählt nur ohne Abhebungen, sonst doppelt.
+    if (![...cats.values()].includes('Bargeld')) for (const a of accs) ids.add(a.id);
     const inContract = new Set(contracts.filter(c => !c.hidden).flatMap(c => c.ids)), avg = average(state, cats, asOf.slice(0, 7));
     let sum = 0, days = 0;
     for (const m of avg.months) { days += lastOfMonth(m); for (const t of state.txs) if (t.date.startsWith(m) && ids.has(t.acc) && !inContract.has(t.id)) { const c = cats.get(t.id); if (c !== 'Umbuchung' && !isIncome(state, c)) sum += t.cents; } }
@@ -668,7 +737,7 @@ const Core = (() => {
       const fed = new Set([...(cats.toSaving || new Map()).values()]);
       for (const x of upcoming(live.filter(c => c.cents < 0), asOf, ym + '-' + pad(lastOfMonth(ym)))) { if (x.c.cat === SAVE && kind.get(x.c.acc) === 'spar' && fed.has(x.c.acc)) continue; (x.c.transfer ? forCat(SAVE) : potOf(x.c.cat, true)).due -= x.cents; }
     }
-    const income = state.potIncome || (current ? Math.max(stats.income, plan(state, contracts).income) : stats.income); const avg = average(state, cats, ym); let used = 0;
+    const income = state.potIncome || (current ? Math.max(stats.income + upcoming(live.filter(c => c.cents > 0 && isIncome(state, c.cat)), asOf, ym + '-' + pad(lastOfMonth(ym))).reduce((s, x) => s + x.cents, 0), plan(state, contracts).income) : stats.income); const avg = average(state, cats, ym); let used = 0;
     for (const p of pots) if (p !== rest) { const typical = p.mode === 'avg' && avg.months.length >= 2 ? Math.round(p.cats.reduce((s, c) => s + (avg.byCat[c] || 0), 0) / 1000) * 1000 : 0; p.basis = typical > 0; p.budget = p.mode === 'fix' ? p.cents : typical > 0 ? typical : Math.max(0, p.spent + p.due); used += Math.max(p.budget, p.spent); } // was ein Topf überzieht, fehlt beim freien Geld
     rest.budget = income - used; for (const p of pots) p.left = p.budget - p.spent;
     return { income, pots, rest, days: current ? lastOfMonth(ym) - +asOf.slice(8) + 1 : 0 };
@@ -681,6 +750,15 @@ const Core = (() => {
     return { accounts, assets, total: accounts + assets };
   }
 
-  return { toDay, fromDay, addDays, addMonths, lastOfMonth, parseDate, parseAmount, guessDecimal, norm, cleanIban, decode, parseCsv, parseCamt, parseMt940, parseFile, CATS, autoCategory, categorize, mergeTxs, parseSpoken, balanceAt, detectContracts, intervalName, INTERVALS, upcoming, available, monthStats, periodStats, shiftMonth, months, average, recap, forecast, plan, defaultPots, potStats, netWorth, assetAt, transferPairs, groupKey, isIncome, SAVE };
+  // Bringt gespeicherte Daten früherer Versionen auf den heutigen Stand. Ändert nur, was sicher ist, und darf beliebig oft laufen.
+  function migrate(state) {
+    for (const k of ['assets', 'customCats', 'contracts', 'rules', 'self', 'notSelf', 'gone']) state[k] = state[k] || [];
+    state.budgets = state.budgets || {}; if (!state.pots) state.pots = defaultPots();
+    for (const a of state.accounts) if (a.source === 'revolut' && MAIN.test(a.product || '')) a.product = 'Current';
+    for (const t of state.txs) if (t.fmt === 'revolut' && t.hint === 'Umbuchung' && FROM.test(t.payee)) t.hint = '';
+    return state;
+  }
+
+  return { migrate, party, isPerson, personName, selfHint, joinTxs, deletedKey, toDay, fromDay, addDays, addMonths, lastOfMonth, parseDate, parseAmount, guessDecimal, norm, cleanIban, decode, parseCsv, parseCamt, parseMt940, parseFile, CATS, autoCategory, categorize, mergeTxs, parseSpoken, balanceAt, detectContracts, intervalName, INTERVALS, upcoming, available, monthStats, periodStats, shiftMonth, months, average, recap, forecast, plan, defaultPots, potStats, netWorth, assetAt, transferPairs, groupKey, isIncome, SAVE };
 })();
 if (typeof module !== 'undefined') module.exports = Core;
