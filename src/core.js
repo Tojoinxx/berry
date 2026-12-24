@@ -348,13 +348,13 @@ const Core = (() => {
     'Internet & Handy': ['telekom', 'vodafone', 'telefonica', 'o2', '1und1', '1 1 telecom', '1 1 internet', 'congstar', 'drillisch', 'freenet', 'aldi talk', 'rundfunk', 'rundfunkbeitrag', 'ard zdf', 'fraenk', 'winsim', 'm net', 'netcologne'],
     Versicherung: ['versicherung', 'versicherungs', 'allianz', 'huk', 'huk coburg', 'axa', 'ergo', 'debeka', 'devk', 'cosmosdirekt', 'cosmos', 'signal iduna', 'generali', 'hansemerkur', 'getsafe', 'wgv', 'techniker krankenkasse', 'haftpflicht', 'hausrat'],
     'Abos & Streaming': ['netflix', 'spotify', 'disney', 'disney plus', 'dazn', 'youtube', 'google one', 'apple com bill', 'icloud', 'amazon prime', 'prime video', 'audible', 'wow', 'sky', 'rtl', 'adobe', 'microsoft 365', 'openai', 'anthropic', 'patreon', 'playstation network', 'nintendo'],
-    Lebensmittel: ['rewe', 'edeka', 'aldi', 'lidl', 'penny', 'netto', 'kaufland', 'norma', 'tegut', 'alnatura', 'denns', 'globus', 'hit markt', 'nahkauf', 'baeckerei', 'metzgerei', 'getraenke', 'flink', 'picnic'],
-    'Essen gehen': ['restaurant', 'pizzeria', 'cafe', 'mcdonald', 'mcdonalds', 'burger king', 'kfc', 'subway', 'lieferando', 'takeaway', 'wolt', 'uber eats', 'starbucks', 'imbiss', 'gasthaus', 'vapiano', 'nordsee', 'kantine'],
+    Lebensmittel: ['rewe', 'edeka', 'aldi', 'lidl', 'penny', 'netto', 'kaufland', 'norma', 'tegut', 'alnatura', 'denns', 'globus', 'hit markt', 'nahkauf', 'baeckerei', 'metzgerei', 'getraenke', 'flink', 'picnic', 'hellofresh', 'bioladen', 'backhaus', 'baecker', 'metzger', 'kamps', 'supermarkt'],
+    'Essen gehen': ['restaurant', 'pizzeria', 'cafe', 'mcdonald', 'mcdonalds', 'burger king', 'kfc', 'subway', 'lieferando', 'takeaway', 'wolt', 'uber eats', 'starbucks', 'imbiss', 'gasthaus', 'vapiano', 'nordsee', 'kantine', 'dominos', 'five guys', 'dean david', 'backwerk', 'eiscafe', 'doener', 'kebap', 'kebab', 'sushi', 'ristorante', 'mensa', 'bistro'],
     Tanken: ['tanken', 'getankt', 'tankstelle', 'benzin', 'diesel', 'aral', 'shell', 'esso', 'jet', 'jet tankstelle', 'totalenergies', 'total', 'agip', 'eni', 'hem', 'avia', 'q1', 'star tankstelle', 'orlen', 'ionity'],
-    Mobilität: ['db vertrieb', 'deutsche bahn', 'bahn', 'deutschlandticket', 'bvg', 'mvg', 'hvv', 'vbb', 'rmv', 'vrr', 'kvb', 'uber', 'bolt', 'flixbus', 'sixt', 'share now', 'miles', 'adac', 'parken', 'parkhaus', 'kfz', 'kfz steuer', 'bundeskasse', 'nextbike', 'enbw mobility'],
+    Mobilität: ['db vertrieb', 'deutsche bahn', 'bahn', 'deutschlandticket', 'bvg', 'mvg', 'hvv', 'vbb', 'rmv', 'vrr', 'kvb', 'uber', 'bolt', 'flixbus', 'sixt', 'share now', 'miles', 'adac', 'parken', 'parkhaus', 'kfz', 'kfz steuer', 'bundeskasse', 'nextbike', 'enbw mobility', 'vvs', 'ssb', 'tier mobility', 'lime', 'voi', 'taxi', 'freenow', 'free now', 'easypark', 'apcoa', 'contipark'],
     Gesundheit: ['apotheke', 'arzt', 'zahnarzt', 'praxis', 'klinik', 'optiker', 'fielmann', 'apollo', 'shop apotheke', 'physiotherapie'],
     'Sport & Freizeit': ['fitness', 'mcfit', 'fitx', 'fit x', 'urban sports', 'clever fit', 'kino', 'cinemaxx', 'cinestar', 'eventim', 'steam', 'verein', 'schwimmbad', 'museum', 'theater'],
-    Shopping: ['amazon', 'amzn', 'zalando', 'otto', 'ebay', 'kleinanzeigen', 'ikea', 'mediamarkt', 'saturn', 'media markt', 'h m', 'c a', 'zara', 'decathlon', 'about you', 'obi', 'bauhaus', 'hornbach', 'toom', 'tchibo', 'thalia', 'primark', 'klarna', 'vinted', 'galeria', 'action'],
+    Shopping: ['amazon', 'amzn', 'zalando', 'otto', 'ebay', 'kleinanzeigen', 'ikea', 'mediamarkt', 'saturn', 'media markt', 'h m', 'c a', 'zara', 'decathlon', 'about you', 'obi', 'bauhaus', 'hornbach', 'toom', 'tchibo', 'thalia', 'primark', 'klarna', 'vinted', 'galeria', 'action', 'temu', 'shein', 'kik', 'tk maxx', 'woolworth', 'tedi', 'deichmann', 'new yorker', 'smyths', 'apple store', 'uniqlo', 'asos'],
     Drogerie: ['dm', 'dm drogerie', 'rossmann', 'mueller drogerie', 'douglas', 'friseur'],
     Reisen: ['booking com', 'airbnb', 'lufthansa', 'ryanair', 'easyjet', 'eurowings', 'hotel', 'expedia', 'check24 reise', 'tui', 'condor'],
     'Sparen & Anlage': ['trade republic', 'scalable', 'sparplan', 'etf', 'wertpapier', 'depot', 'bausparen', 'bausparkasse', 'flatex', 'tagesgeld'],
@@ -381,16 +381,81 @@ const Core = (() => {
     }
     return '';
   }
+  // ---------- Ähnliches selbst einordnen ----------
+  // Zahlungen an Privatpersonen: hier wird nie nach ähnlichem Namen geraten, "Max A" ist nicht "Max B"
+  const personal = t => LEAD.test(t.payee) || /ueberweisung|gutschrift|transfer|dauerauftrag/.test(norm(t.type)) && isPerson(t.payee);
+  const DULL = new Set('sumup zettle izettle paypal visa mastercard maestro debit kartenzahlung karte card payment zahlung einkauf kauf ihr eine einen europe sarl gmbh shop store online markt haus restaurant cafe hotel city deutschland germany berlin hamburg muenchen koeln frankfurt stuttgart sankt neue alte grosse kleine the and und fuer von bei zum zur der die das den dem mit auf sachen rechnung bestellung danke sagt vielen dank kunde kundennummer nummer datum betrag euro ausgabe einnahme lastschrift'.split(' '));
+  const wordsOf = s => norm(s).split(' ').filter(w => w.length >= 4 && !/\d/.test(w) && !DULL.has(w));
+  // Kennwort des Händlers: das erste aussagekräftige Wort, bei PayPal das aus dem Verwendungszweck
+  const brand = t => (/^paypal/.test(norm(t.payee)) ? wordsOf((norm(t.purpose).match(/ bei (.*)/) || [])[1]) : wordsOf(t.payee))[0] || '';
+  const text = t => norm([t.payee, t.purpose, t.note].filter(Boolean).join(' '));
+
+  // Themen, die eine eigene Kategorie verdienen, sobald sie öfter vorkommen
+  const CARDS = ['cardmarket', 'sammelkarten', 'sammelkarte', 'trading cards', 'tcg', 'booster', 'yugioh', 'yu gi oh', 'magic the gathering', 'panini', 'psa grading'];
+  const THEMES = [['Pokémon-Karten', ['pokemon', 'pokemonkarten', 'pokemon center', ...CARDS], ['pokemon', 'pokemonkarten']], ['Sammelkarten', CARDS],
+    ['Gaming', ['steam', 'steampowered', 'steamgames', 'playstation', 'playstation network', 'xbox', 'nintendo', 'epic games', 'riot games', 'blizzard', 'gamestop', 'roblox', 'twitch', 'instant gaming', 'videospiel', 'videospiele']],
+    ['Haustier', ['fressnapf', 'zooplus', 'tierarzt', 'tierklinik', 'tierfutter', 'hundefutter', 'katzenfutter', 'futterhaus', 'zoo royal']], ['Bücher', ['thalia', 'hugendubel', 'buchhandlung', 'osiander', 'buecher', 'kindle', 'weltbild']],
+    ['Kinder', ['kita', 'kindergarten', 'spielwaren', 'babymarkt', 'babyone', 'windeln', 'smyths']], ['Geschenke', ['geschenk', 'geschenke', 'blumen', 'florist', 'fleurop']], ['Garten', ['dehner', 'gartencenter', 'pflanzen koelle', 'gaertnerei']],
+    ['Spenden', ['spende', 'spenden', 'betterplace', 'unicef', 'rotes kreuz', 'gofundme']], ['Lotto & Wetten', ['lotto', 'lottoland', 'tipp24', 'tipico', 'bwin', 'toto lotto']], ['Rauchen', ['tabak', 'tabakwaren', 'zigaretten', 'vape', 'shisha']],
+    ['Fahrrad', ['fahrrad', 'fahrradladen', 'bike24', 'rose bikes', 'canyon', 'fahrrad xxl']], ['Werkstatt', ['werkstatt', 'atu', 'autohaus', 'reifen', 'tuev', 'dekra', 'autoteile', 'waschanlage']], ['Musik', ['thomann', 'konzert', 'musikschule', 'schallplatten']]];
+  // Aus diesen Sammelkategorien darf ein Thema herausgelöst werden
+  const BROAD = new Set(['Sonstiges', 'Shopping', 'Sport & Freizeit', 'Abos & Streaming', 'Mobilität']), MANY = 3, OFTEN = 5;
+  const themeFor = (tx, themes) => { if (tx.cents >= 0 || !themes || !themes.length) return null; const h = text(tx); let best = null, n = 0; for (const c of themes) { const k = hits(h, c.words); if (k > n) { best = c; n = k; } } return best; };
+  // Sucht Themen, die oft genug vorkommen. ready: genug Buchungen ohne eigene Wahl des Menschen, darf von selbst entstehen. Sonst nur ein Vorschlag.
+  function newThemes(state, cats) {
+    const no = new Set((state.noCats || []).map(norm)), have = new Set([...Object.keys(CATS), ...(state.customCats || []).map(c => c.name)].map(norm)), out = [], taken = new Set();
+    const open = state.txs.filter(t => t.cents < 0 && BROAD.has(cats.get(t.id))), newest = state.txs.reduce((a, t) => t.date > a ? t.date : a, ''), recent = t => toDay(newest) - toDay(t.date) <= 180, // oft heißt: im letzten halben Jahr
+      chosen = t => !!t.cat || state.rules.some(r => r.match === groupKey(t).slice(1) && (!r.sign || r.sign < 0));
+    const add = (name, words, txs, min, free) => {
+      if (no.has(norm(name)) || have.has(norm(name)) || txs.filter(recent).length < min || new Set(txs.map(t => t.date)).size < 2) return;
+      const count = {}; for (const t of txs) { taken.add(t.id); const c = cats.get(t.id); count[c] = (count[c] || 0) + 1; }
+      out.push({ name, words, free: !!free, ids: txs.map(t => t.id), cents: txs.reduce((a, t) => a - t.cents, 0), from: Object.keys(count).sort((a, b) => count[b] - count[a])[0], ready: txs.filter(t => !chosen(t)).length >= min });
+    };
+    for (const [name, words, must] of THEMES) { const l = open.filter(t => !taken.has(t.id) && hits(text(t), words)); if (!must || l.some(t => hits(text(t), must))) add(name, words, l, MANY); }
+    // Alles andere, was oft vorkommt und bisher nirgends hingehört: Händler oder diktierter Gegenstand
+    const by = new Map(), label = new Map();
+    for (const t of open) if (cats.get(t.id) === 'Sonstiges' && !taken.has(t.id) && !personal(t) && !chosen(t)) for (const w of new Set([brand(t), ...(t.fmt === 'hand' ? wordsOf(t.purpose) : [])].filter(Boolean))) {
+      by.has(w) ? by.get(w).push(t) : by.set(w, [t]); if (!label.has(w)) label.set(w, [t.purpose, t.payee].join(' ').split(/[^\p{L}\p{N}]+/u).find(x => norm(x) === w) || w);
+    }
+    for (const [w, l] of [...by].sort((a, b) => b[1].length - a[1].length)) { const raw = label.get(w), name = raw[0].toUpperCase() + (raw === raw.toUpperCase() ? raw.slice(1).toLowerCase() : raw.slice(1)); add(name, [w], l.filter(t => !taken.has(t.id)), OFTEN, true); }
+    return out;
+  }
+  // confirmed: vom Menschen bestätigt, gilt dann auch für Buchungen, die er vorher in eine Sammelkategorie gelegt hat
+  function addTheme(state, th, confirmed) {
+    state.customCats.push({ name: th.name, words: th.words, free: th.free, auto: true, isNew: !confirmed, ...(confirmed ? { strong: true } : {}) });
+    if (confirmed) for (const t of state.txs) if (th.ids.includes(t.id)) delete t.cat;
+    const pot = (state.pots || []).find(p => p.cats.includes(th.from)); if (pot) pot.cats.push(th.name); // bleibt im selben Topf wie vorher
+  }
+  function renameCat(state, from, to) {
+    const c = state.customCats.find(x => x.name === from); if (!c) return; c.name = to; if (c.auto) state.noCats.push(from);
+    for (const x of [...state.txs, ...state.rules]) if (x.cat === from) x.cat = to;
+    for (const p of state.pots || []) p.cats = p.cats.map(x => x === from ? to : x);
+    if (from in state.budgets) { state.budgets[to] = state.budgets[from]; delete state.budgets[from]; }
+  }
+  function removeCat(state, name) { // Buchungen werden neu eingeordnet, die Kategorie entsteht nicht noch einmal von selbst
+    state.customCats = state.customCats.filter(c => c.name !== name); state.noCats.push(name); state.rules = state.rules.filter(r => r.cat !== name);
+    for (const t of state.txs) if (t.cat === name) delete t.cat;
+    for (const p of state.pots || []) p.cats = p.cats.filter(x => x !== name); delete state.budgets[name];
+  }
+  // Was der Mensch schon zugeordnet hat, gilt auch für Händler mit gleichem Kennwort, solange es eindeutig ist
+  function learnt(state) {
+    const by = new Map(), rule = new Map(state.rules.map(r => [r.match + '|' + (r.sign || -1), r.cat]));
+    for (const t of state.txs) if (t.cents < 0 && !personal(t)) { const c = t.cat || rule.get(groupKey(t).slice(1) + '|-1'), b = c && c !== 'Umbuchung' && c !== 'Sonstiges' && brand(t); if (b) by.has(b) ? by.get(b).add(c) : by.set(b, new Set([c])); }
+    return by;
+  }
+  const context = state => ({ rules: state.rules, self: selfSet(state), own: new Set(state.accounts.map(a => a.iban).filter(Boolean)), themes: (state.customCats || []).filter(c => c.words && c.words.length), learnt: learnt(state) });
   // Bei Abzügen gilt "Einkommen" nie, bei Gutschriften sonst nur bei eindeutigem Treffer.
   function autoCategory(tx, ctx) {
     const p = norm(tx.payee), all = p + ' | ' + norm(tx.purpose) + ' | ' + norm(tx.type);
     const key = groupKey(tx).slice(1);
-    for (const r of ctx.rules) if (r.match === key && (!r.sign || r.sign === Math.sign(tx.cents))) return r.cat;
+    const theme = themeFor(tx, ctx.themes);
+    for (const r of ctx.rules) if (r.match === key && (!r.sign || r.sign === Math.sign(tx.cents))) return theme && theme.strong && BROAD.has(r.cat) ? theme.name : r.cat;
     if (tx.iban && ctx.own.has(tx.iban)) return 'Umbuchung';
     if (ctx.self && ctx.self.has(party(tx.payee))) return 'Umbuchung';
     if (tx.hint) return tx.hint;
     // Gehalt erkennt man am Zweck, auch wenn der Arbeitgeber ein Restaurant oder Stadtwerk ist
     if (tx.cents > 0 && /\b(lohn|gehalt|arbeitsentgelt|bezuege|salary)\b|(^|\| )entgelt\b(?!.*abschluss)/.test(norm(tx.purpose) + ' | ' + norm(tx.type))) return 'Einkommen';
+    if (theme && !(theme.free && personal(tx))) return theme.name;
     let best = null, score = 0;
     for (const c in CATS) {
       if ((c === 'Einkommen' || c === 'Kapitalerträge') && tx.cents < 0) continue;
@@ -400,11 +465,12 @@ const Core = (() => {
     best = best || mccCat(tx.mcc);
     if (best === 'Umbuchung' && /\bkreditkartenabrechnung\b/.test(all) && ctx.unsure) ctx.unsure.add(tx.id); // ohne die Umsätze der Karte wären das echte Ausgaben
     if (best) return best;
+    if (ctx.learnt && !personal(tx)) { const l = ctx.learnt.get(brand(tx)); if (l && l.size === 1) return [...l][0]; } // Ausgabe wie gelernt, Gutschrift vom selben Händler als Erstattung
     if (ctx.unsure) ctx.unsure.add(tx.id);
     return tx.cents > 0 ? 'Einkommen' : 'Sonstiges';
   }
   function categorize(state) {
-    const ctx = { rules: state.rules, self: selfSet(state), own: new Set(state.accounts.map(a => a.iban).filter(Boolean)), unsure: new Set() };
+    const ctx = { ...context(state), unsure: new Set() };
     const out = new Map(); for (const t of state.txs) out.set(t.id, t.cat || autoCategory(t, ctx));
     const fixed = new Set(state.txs.filter(t => t.cat).map(t => t.id));
     out.toSaving = new Map(); // Abgänge vom Alltagskonto auf ein eigenes Sparkonto
@@ -752,13 +818,13 @@ const Core = (() => {
 
   // Bringt gespeicherte Daten früherer Versionen auf den heutigen Stand. Ändert nur, was sicher ist, und darf beliebig oft laufen.
   function migrate(state) {
-    for (const k of ['assets', 'customCats', 'contracts', 'rules', 'self', 'notSelf', 'gone']) state[k] = state[k] || [];
+    for (const k of ['assets', 'customCats', 'contracts', 'rules', 'self', 'notSelf', 'gone', 'noCats']) state[k] = state[k] || [];
     state.budgets = state.budgets || {}; if (!state.pots) state.pots = defaultPots();
     for (const a of state.accounts) if (a.source === 'revolut' && MAIN.test(a.product || '')) a.product = 'Current';
     for (const t of state.txs) if (t.fmt === 'revolut' && t.hint === 'Umbuchung' && FROM.test(t.payee)) t.hint = '';
     return state;
   }
 
-  return { migrate, party, isPerson, personName, selfHint, joinTxs, deletedKey, toDay, fromDay, addDays, addMonths, lastOfMonth, parseDate, parseAmount, guessDecimal, norm, cleanIban, decode, parseCsv, parseCamt, parseMt940, parseFile, CATS, autoCategory, categorize, mergeTxs, parseSpoken, balanceAt, detectContracts, intervalName, INTERVALS, upcoming, available, monthStats, periodStats, shiftMonth, months, average, recap, forecast, plan, defaultPots, potStats, netWorth, assetAt, transferPairs, groupKey, isIncome, SAVE };
+  return { migrate, newThemes, addTheme, renameCat, removeCat, context, party, isPerson, personName, selfHint, joinTxs, deletedKey, toDay, fromDay, addDays, addMonths, lastOfMonth, parseDate, parseAmount, guessDecimal, norm, cleanIban, decode, parseCsv, parseCamt, parseMt940, parseFile, CATS, autoCategory, categorize, mergeTxs, parseSpoken, balanceAt, detectContracts, intervalName, INTERVALS, upcoming, available, monthStats, periodStats, shiftMonth, months, average, recap, forecast, plan, defaultPots, potStats, netWorth, assetAt, transferPairs, groupKey, isIncome, SAVE };
 })();
 if (typeof module !== 'undefined') module.exports = Core;

@@ -25,6 +25,9 @@ const { chromium } = require(process.argv[2] || 'playwright'), http = require('h
   // Einfügen statt Datei
   const ins = async t => { await btn('Umsätze importieren').click(); await btn('Einfügen').click(); await p.getByLabel('Umsätze als Text').fill(t); await btn('Importieren', { exact: true }).click(); };
   await ins(csv + tr(3, '2026-11-25', '-7.00', 'Kiosk')); await p.getByText('1 Buchung übernommen, 2 schon vorhanden').waitFor(); await btn('Fertig').click(); await ins('Milch und Brot'); await p.getByText('Nichts importiert').waitFor(); await btn('Fertig').click();
+  // Eigene Kategorie entsteht von selbst, lässt sich umbenennen und bleibt nach dem Neuladen
+  const pk = [4, 5, 6].map(i => tr(i, `2026-11-2${i}`, `-${i}0.00`, 'Cardmarket Pokemon')).join(''); await ins(H + pk); await p.getByText('3 Buchungen übernommen').waitFor(); await btn('Fertig').click(); await btn('Übersicht').click(); await p.getByText('Neue Kategorie: Pokémon-Karten').waitFor(); await btn('Ändern', { exact: true }).click(); await p.getByLabel('Name').fill('Sammlung'); await btn('Speichern').click(); await p.getByText('Gespeichert').waitFor(); assert.equal(await p.getByText('Neue Kategorie:').count(), 0);
+  await p.reload(); await pin('271828'); await all(); assert.equal(await p.locator('.row', { hasText: 'Sammlung' }).count(), 3);
   // Löschen übersteht den nächsten Import
   await all(); await p.locator('.row', { hasText: 'Kiosk' }).click(); await btn('Löschen').click(); await btn('Löschen').last().click(); await p.getByText('Gelöscht', { exact: true }).waitFor(); await ins(csv + tr(3, '2026-11-25', '-7.00', 'Kiosk')); await p.getByText('1 von dir gelöscht').waitFor(); await btn('Fertig').click();
   // Eigener Eintrag: Handkorrektur bleibt, Lücke schließt nicht, ändern statt neu tippen
