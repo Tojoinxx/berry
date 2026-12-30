@@ -5,7 +5,7 @@ Private Finanz-App im Browser. Umsätze werden als Datei importiert oder selbst 
 - `src/` Quelltext, `docs/` fertige App (wird über GitHub Pages ausgeliefert), `test/` Tests
 - Bauen: `node build.js` (der Name der App steht nur dort)
 - Symbol: Vorlage `src/symbol.svg`, daraus `docs/symbol-180.png` und `docs/symbol-512.png`. Bei Änderungen neue Dateinamen vergeben, sonst liefert der Gerätespeicher das alte Symbol.
-- Testen: `node --test test/core.test.js` `node test/app.e2e.js <Pfad zu playwright>` und `node test/robust.e2e.js <Pfad zu playwright> <Ordner mit dem docs einer älteren Fassung>` (prüft, dass vorhandene Daten, PIN und Sicherungen ein Update überstehen)
+- Testen: `node --test test/core.test.js` `node test/app.e2e.js <Pfad zu playwright>`, `node test/funktionen.e2e.js <Pfad zu playwright>` und `node test/robust.e2e.js <Pfad zu playwright> <Ordner mit dem docs einer älteren Fassung>` (prüft, dass vorhandene Daten, PIN und Sicherungen ein Update überstehen)
 
 ## Privatsphäre
 

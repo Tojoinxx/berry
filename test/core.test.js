@@ -243,3 +243,41 @@ test('Eigene Kategorien entstehen von selbst, bleiben umkehrbar und übergehen k
   const free = world(['01', '05', '09', '13', '17'].map(d => at('rv', '2026-12-' + d, -800, 'WOLLSTUBE ' + d, { type: 'CARD_PAYMENT' })), base()); assert.deepEqual(C.newThemes(free, C.categorize(free)).map(x => x.name), ['Wollstube']);
   const pal = world(['01', '05', '09', '13', '17'].map(d => at('bw', '2026-12-' + d, -800, 'Anna Beispiel', { type: 'Überweisung' })), base()); assert.deepEqual(C.newThemes(pal, C.categorize(pal)), []);
 });
+
+test('Geplante Zahlungen: zählen mit, haken sich ab und weichen erkannten Verträgen', () => {
+  const T = '2026-12-10', p = x => ({ id: 'p', name: 'Zahnarzt', cents: -30000, date: '2026-12-20', months: 0, acc: 'a', cat: 'Gesundheit', created: '2026-12-01', ...x }), one = (s, d = T, con = []) => C.plannedItems(s, con, d)[0], w = (txs, x) => st(txs, { planned: [p(x)], pots: C.defaultPots(), assets: [], customCats: [], accounts: [{ id: 'a', kind: 'giro', iban: '', anchor: { date: T, cents: 100000 } }] });
+  let s = w([mk('2026-12-02', -1000, 'Rewe')]), i = one(s); assert.deepEqual([i.active, i.next, i.over], [true, '2026-12-20', false]);
+  assert.equal(C.available(s, [i], T).free, 70000); const k = C.categorize(s), f = C.forecast(s, k, [i], T, 1); assert.equal(f.events.length, 1); assert.equal(f.events[0].cents, -30000);
+  const pot = C.potStats({ ...s, potIncome: 100000 }, k, [i], '2026-12', T).rest; assert.deepEqual([pot.planned, pot.budget - pot.spent - pot.planned, pot.left], [30000, pot.left, pot.left]);
+  assert.equal(one(w([mk('2026-12-19', -30000, 'PVS Abrechnung')]), '2026-12-19').over, true); assert.equal(one(w([mk('2026-12-19', -28500, 'Zahnarzt Muster')]), '2026-12-19').over, true);
+  assert.equal(one(w([mk('2026-12-19', -28500, 'Laden')]), '2026-12-19').over, false); assert.equal(one(w([mk('2026-12-19', 30000, 'Zahnarzt')]), '2026-12-19').over, false);
+  assert.equal(one(w([]), '2026-12-28').active, true); assert.equal(one(w([]), '2026-12-31').over, true); assert.equal(one(w([], { done: ['2026-12-20'] })).over, true);
+  s = w([], { name: 'Laptop', months: 1, date: '2026-10-31', until: '2027-02-28', done: ['2026-11-30'] }); i = one(s); assert.deepEqual([i.next, i.left], ['2026-12-31', 3]); assert.equal(C.upcoming([i], T, '2027-12-31').length, 3); assert.equal(one(s, '2027-04-01').over, true);
+  s = w(series('2026-09-01', 1, 4, -4000, 'Laptop Shop'), { name: 'Laptop', cents: -4000, months: 1, date: '2027-01-01' }); const con = C.detectContracts(s, C.categorize(s), T); assert.equal(con.length, 1); assert.equal(one(s, T, con).active, false);
+});
+test('Aufgeteilte Buchung zählt in jeder Kategorie einmal, der Kontostand bleibt', () => {
+  const t = mk('2026-12-02', -5000, 'Rewe', { split: [{ cat: 'Drogerie', cents: -1200 }], tag: 'Umzug' }), s = st([t, mk('2026-12-03', -800, 'Rewe')], { customCats: [] }), k = C.categorize(s), v = C.spread(s, k), m = C.monthStats(v.state, v.cats, '2026-12');
+  assert.deepEqual([m.byCat.Lebensmittel, m.byCat.Drogerie, m.expense], [4600, 1200, 5800]); assert.equal(C.recap(v.state, v.cats, [], '2026-12').frequent.n, 2);
+  assert.deepEqual(C.tagStats(v.state, v.cats).map(g => [g.tag, g.n, g.cents]), [['Umzug', 1, 5000]]);
+  assert.ok(!C.validSplit(-5000, [{ cents: -5001 }])); assert.ok(!C.validSplit(-5000, [{ cents: 100 }])); assert.ok(C.validSplit(-5000, [{ cents: -5000 }]));
+  const plainS = st([mk('2026-12-02', -5000, 'Rewe')]); assert.equal(C.spread(plainS, k).state, plainS);
+  const hand = mk('2026-12-02', -5000, 'Rewe', { fmt: 'hand', split: t.split, tag: 'Umzug' }), r = C.mergeTxs([hand], [mk('2026-12-03', -5000, 'REWE Markt')], 'a', 'csv', id); assert.deepEqual([r.added[0].split, r.added[0].tag], [t.split, 'Umzug']);
+  s.customCats = [{ name: 'Neu' }]; s.noCats = []; t.split = [{ cat: 'Neu', cents: -100 }]; C.renameCat(s, 'Neu', 'Alt'); assert.equal(t.split[0].cat, 'Alt'); C.removeCat(s, 'Alt'); assert.equal(t.split, undefined);
+});
+test('Topf mit Übertrag nimmt Rest und Überzug mit, das freie Geld bleibt gleich', () => {
+  const pot = x => [{ id: 'k', name: 'Essen', mode: 'fix', cents: 10000, cats: ['Lebensmittel'], ...x }, { id: 'r', name: 'Frei', mode: 'rest', cents: 0, cats: [] }], run = (txs, x) => { const s = st(txs, { pots: pot(x), potIncome: 50000, customCats: [] }); return C.potStats(s, C.categorize(s), [], '2026-12', '2026-12-10'); };
+  const low = [mk('2026-10-05', -4000, 'Rewe'), mk('2026-11-05', -7000, 'Rewe'), mk('2026-12-05', -1000, 'Rewe')], on = { carry: true, carryFrom: '2026-10' };
+  let r = run(low); assert.deepEqual([r.pots[0].left, r.rest.budget], [9000, 40000]); r = run(low, on); assert.deepEqual([r.pots[0].over, r.pots[0].left, r.rest.budget], [9000, 18000, 40000]);
+  r = run(low, { ...on, carryFrom: '2026-11' }); assert.equal(r.pots[0].over, 3000); r = run(low, { ...on, carryFrom: '2026-12' }); assert.equal(r.pots[0].over, 0);
+  r = run([mk('2026-11-05', -12000, 'Rewe')], { ...on, carryFrom: '2026-11' }); assert.deepEqual([r.pots[0].over, r.pots[0].left], [-2000, 8000]);
+});
+test('Sparziele, Notgroschen, Verlauf und gekündigte Verträge', () => {
+  const g = { target: 120000, date: '2027-06-10', rate: 10000, entries: [{ cents: 70000 }, { cents: -10000 }] }, s = st([], { assets: [] }), r = C.goalStats(s, g, '2026-12-10'); assert.deepEqual([r.saved, r.left, r.need, r.enough, r.eta, r.done], [60000, 60000, 10000, true, '2027-06-10', false]);
+  assert.equal(C.goalStats({ ...s, assets: [{ id: 'd', values: [{ date: '2026-01-01', cents: 130000 }] }] }, { ...g, link: 'd' }, '2026-12-10').done, true); assert.equal(C.goalStats(s, g, '2027-06-10').late, true);
+  const w = st([...series('2026-08-05', 1, 5, -50000, 'Hausverwaltung')], { assets: [], customCats: [], accounts: [{ id: 'a', kind: 'giro', iban: '', anchor: { date: '2026-12-10', cents: 100000 } }] }), k = C.categorize(w); assert.equal(C.runway(w, k, '2026-12-10').months, 2);
+  const t = C.catTrend(w, k, 'Wohnen', '2026-12', 3); assert.deepEqual([t.rows.map(x => x.m), t.rows[0].v, t.shops[0].n], [['2026-10', '2026-11', '2026-12'], 50000, 3]);
+  w.contracts = [{ tx: w.txs[0].id, until: '2027-01-31' }]; const c = C.detectContracts(w, k, '2026-12-10'); assert.equal(C.upcoming(c, '2026-12-10', '2027-06-30').length, 1); w.contracts[0].until = '2026-12-31'; assert.equal(C.ended(C.detectContracts(w, k, '2026-12-10')[0]), true); assert.equal(C.upcoming(C.detectContracts(w, k, '2026-12-10'), '2026-12-10', '2027-06-30').length, 0);
+});
+test('CSV-Ausgabe lässt sich wieder einlesen und führt keine Formeln aus', () => {
+  const s = st([mk('2026-12-02', -123456, '=HYPERLINK("x")', { purpose: 'a;b "c"' }), mk('2026-12-03', 500, 'Rewe')], { customCats: [] }); s.accounts[0].name = 'Giro'; const out = C.toCsv(s, C.categorize(s)); assert.ok(out.includes(`"'=HYPERLINK(""x"")"`)); const r = parse(out); assert.deepEqual(r.stmts[0].txs.map(t => [t.date, t.cents]), [['2026-12-02', -123456], ['2026-12-03', 500]]); assert.equal(r.stmts[0].txs[0].purpose, 'a;b "c"');
+});
