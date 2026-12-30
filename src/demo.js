@@ -21,5 +21,9 @@ function demoState(today) {
   for (const [k, day, c, shop] of [[13, 6, -2499, 'Cardmarket'], [12, 19, -4990, 'Pokémon Center'], [12, 9, -1850, 'Card Corner Beispiel'], [11, 23, -3275, 'Cardmarket']]) add('rv', Core.shiftMonth(start, k) + '-' + String(day).padStart(2, '0'), c, shop, shop === 'Card Corner Beispiel' ? 'Pokémon Booster' : '', 'CARD PAYMENT');
   S.accounts[0].anchor = { date: today, cents: 164230, at: 1 }; S.accounts[1].anchor = { date: today, cents: 21455, at: 1 }; S.accounts[2].anchor = { date: today, cents: 0, at: 1 }; S.accounts[3].anchor = { date: today, cents: 82040, at: 1 };
   S.assets = [{ id: 'dep', name: 'Depot', values: Array.from({ length: 14 }, (_, i) => ({ date: Core.shiftMonth(start, i) + '-01', cents: 410000 + i * 21500 + Math.round(rnd() * 14000) })) }];
+  const far = Core.addMonths(today, 2).slice(0, 8), trip = S.txs.filter(t => t.acc === 'rv' && t.cents < 0 && t.type === 'CARD PAYMENT' && t.date.startsWith(Core.shiftMonth(start, 11)) && !/Netflix|Spotify|Cardmarket/.test(t.payee)); for (const t of trip) t.tag = 'Herbsturlaub';
+  const big = S.txs.filter(t => /REWE|EDEKA/.test(t.payee) && t.cents < -3000).at(-1); if (big) big.split = [{ cat: 'Drogerie', cents: -1190 }];
+  S.planned = [{ id: 'p1', name: 'Zahnarzt', cents: -18000, date: far + '12', months: 0, acc: 'bw', cat: 'Gesundheit', created: today }, { id: 'p2', name: 'Laptop in Raten', cents: -8325, date: far + '20', months: 1, until: Core.addMonths(far + '20', 5), acc: 'bw', cat: 'Kredit & Raten', created: today }];
+  S.goals = [{ id: 'g1', name: 'Urlaub Italien', target: 180000, date: Core.addMonths(today, 7), rate: 15000, link: '', entries: [{ date: Core.addMonths(today, -1), cents: 45000 }, { date: today, cents: 15000 }] }, { id: 'g2', name: 'Notgroschen', target: 500000, date: '', rate: 25000, link: 'tr', entries: [] }];
   return S;
 }

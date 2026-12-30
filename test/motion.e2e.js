@@ -10,8 +10,9 @@ const { chromium } = require(process.argv[2] || 'playwright'), path = require('p
   const fps = await p.evaluate(() => new Promise(o => { let n = 0; const t0 = performance.now(), f = t => { n++; t - t0 < 1500 ? requestAnimationFrame(f) : o(n / (t - t0) * 1000); }; requestAnimationFrame(f); })); console.log('Bilder pro Sekunde (ohne Grafikkarte):', Math.round(fps));
   for (const v of ['Planung', 'Berichte', 'Umsätze', 'Übersicht']) { await btn(v).click(); await p.waitForTimeout(100); }
   await btn('Berichte').click(); await btn('Vermögen').click(); await p.waitForTimeout(450); await p.screenshot({ path: OUT + '/m4.png' }); await p.waitForTimeout(1500);
-  await btn('Übersicht').click(); await btn('Eintragen').click(); await p.getByLabel('Diktieren oder tippen').fill('Tanken 40 Euro mit Revolut'); await btn('Eintragen').last().click(); await p.waitForTimeout(300); await p.screenshot({ path: OUT + '/m5.png' }); await p.waitForTimeout(1800);
-  assert.match(await p.locator('.hero .big').textContent(), /1\.816,85/);
+  const free = async () => Math.round(parseFloat((await p.locator('.hero .big').textContent()).replace(/[^\d,-]/g, '').replace(',', '.')) * 100); await btn('Übersicht').click(); await p.waitForTimeout(900); const had = await free();
+  await btn('Eintragen').click(); await p.getByLabel('Diktieren oder tippen').fill('Tanken 40 Euro mit Revolut'); await btn('Eintragen').last().click(); await p.waitForTimeout(300); await p.screenshot({ path: OUT + '/m5.png' }); await p.waitForTimeout(1800);
+  assert.equal(await free(), had - 4000);
   await p.getByRole('button', { name: 'Einstellungen' }).click(); await btn('Dunkel').click(); await p.waitForTimeout(700); assert.equal(await p.evaluate(() => document.documentElement.dataset.theme), 'dark');
   assert.deepEqual(errs, []); await b.close(); console.log('Bewegung bestanden');
 })().catch(e => { console.error(e); process.exit(1); });

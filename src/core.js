@@ -54,7 +54,10 @@ const Core = (() => {
   }
 
   // ---------- Text ----------
-  const norm = s => String(s || '').toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+  // Gemerkt, weil jede Auswertung dieselben Texte wieder braucht. Liegt nur im Arbeitsspeicher und verschwindet beim Sperren.
+  const seenText = new Map();
+  const norm = s => { s = String(s || ''); let v = seenText.get(s); if (v === undefined) { if (seenText.size > 40000) seenText.clear(); seenText.set(s, v = plain(s)); } return v; };
+  const plain = s => s.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
   const cleanIban = s => { const t = String(s || '').replace(/\s/g, '').toUpperCase(); return /^[A-Z]{2}\d{2}[A-Z0-9]{8,30}$/.test(t) ? t : ''; };
   function decode(buf) {
@@ -366,6 +369,9 @@ const Core = (() => {
     Sonstiges: []
   };
   const hits = (hay, words) => { let best = 0; for (const w of words) if (w.length > best && (' ' + hay + ' ').includes(' ' + w + ' ')) best = w.length; return best; };
+  // Alle Kategorien in einem Durchgang: Stichwörter nach ihrem ersten Wort sortiert, statt jedes einzeln zu suchen
+  const INDEX = new Map(); for (const c in CATS) for (const w of CATS[c]) { const k = w.split(' ')[0]; INDEX.has(k) ? INDEX.get(k).push([w, c]) : INDEX.set(k, [[w, c]]); }
+  function hitsAll(hay) { const out = {}, h = ' ' + hay + ' '; for (const k of new Set(hay.split(' '))) for (const [w, c] of INDEX.get(k) || []) if (w.length > (out[c] || 0) && (w === k || h.includes(' ' + w + ' '))) out[c] = w.length; return out; }
   // Eigener Name (vom Menschen bestätigt, nie geraten): alle Namensteile müssen passen, die Reihenfolge ist egal
   const LEAD = /^(?:(?:incoming|outgoing|instant|eingehende|ausgehende) )*(?:transfer|payment|(?:echtzeit)?(?:ueberweisung|überweisung)|zahlung) (?:from|to|von|an) /i, TITLE = new Set(['herr', 'herrn', 'frau', 'dr']);
   const personName = payee => String(payee || '').trim().replace(LEAD, '');
@@ -429,12 +435,14 @@ const Core = (() => {
   function renameCat(state, from, to) {
     const c = state.customCats.find(x => x.name === from); if (!c) return; c.name = to; if (c.auto) state.noCats.push(from);
     for (const x of [...state.txs, ...state.rules]) if (x.cat === from) x.cat = to;
+    for (const x of [...state.txs.flatMap(t => t.split || []), ...state.planned || []]) if (x.cat === from) x.cat = to;
     for (const p of state.pots || []) p.cats = p.cats.map(x => x === from ? to : x);
     if (from in state.budgets) { state.budgets[to] = state.budgets[from]; delete state.budgets[from]; }
   }
   function removeCat(state, name) { // Buchungen werden neu eingeordnet, die Kategorie entsteht nicht noch einmal von selbst
     state.customCats = state.customCats.filter(c => c.name !== name); state.noCats.push(name); state.rules = state.rules.filter(r => r.cat !== name);
-    for (const t of state.txs) if (t.cat === name) delete t.cat;
+    for (const t of state.txs) { if (t.cat === name) delete t.cat; if (t.split) { t.split = t.split.filter(x => x.cat !== name); if (!t.split.length) delete t.split; } }
+    for (const p of state.planned || []) if (p.cat === name) p.cat = p.cents > 0 ? 'Einkommen' : 'Sonstiges';
     for (const p of state.pots || []) p.cats = p.cats.filter(x => x !== name); delete state.budgets[name];
   }
   // Was der Mensch schon zugeordnet hat, gilt auch für Händler mit gleichem Kennwort, solange es eindeutig ist
@@ -456,10 +464,10 @@ const Core = (() => {
     // Gehalt erkennt man am Zweck, auch wenn der Arbeitgeber ein Restaurant oder Stadtwerk ist
     if (tx.cents > 0 && /\b(lohn|gehalt|arbeitsentgelt|bezuege|salary)\b|(^|\| )entgelt\b(?!.*abschluss)/.test(norm(tx.purpose) + ' | ' + norm(tx.type))) return 'Einkommen';
     if (theme && !(theme.free && personal(tx))) return theme.name;
-    let best = null, score = 0;
+    let best = null, score = 0; const inName = hitsAll(p), inAll = hitsAll(all);
     for (const c in CATS) {
       if ((c === 'Einkommen' || c === 'Kapitalerträge') && tx.cents < 0) continue;
-      const s = Math.max(hits(p, CATS[c]) * 3, hits(all, CATS[c])); // Name des Empfängers zählt mehr als der Verwendungszweck
+      const s = Math.max((inName[c] || 0) * 3, inAll[c] || 0); // Name des Empfängers zählt mehr als der Verwendungszweck
       if (s > score) { best = c; score = s; }
     }
     best = best || mccCat(tx.mcc);
@@ -511,6 +519,7 @@ const Core = (() => {
   }
 
   // ---------- Import ohne Doppelte ----------
+  const extras = t => ({ ...(t.split ? { split: t.split } : {}), ...(t.tag ? { tag: t.tag } : {}) }); // eigene Angaben, die an der echten Buchung weiterleben
   const fullKey = t => [t.date, t.cents, norm(t.payee), norm(t.purpose)].join('|');
   const coarse = t => t.date + '|' + t.cents;
   const words = t => new Set(norm(t.payee + ' ' + (t.purpose || '')).split(' ').filter(w => w.length > 2)), shares = (a, b) => { const w = words(b); return [...words(a)].some(x => w.has(x)); };
@@ -533,7 +542,7 @@ const Core = (() => {
       if (other.get(c) > 0) { other.set(c, other.get(c) - 1); dup++; continue; } // gleiche Buchung aus anderem Dateiformat
       const twin = hand.filter(h => near(t, h) && !replaced.includes(h.id) && (shares(t, h) || !incoming.some(x => x !== t && near(x, h) && shares(x, h))))
         .sort((x, y) => shares(t, y) - shares(t, x) || Math.abs(toDay(t.date) - toDay(x.date)) - Math.abs(toDay(t.date) - toDay(y.date)))[0];
-      const keep = twin ? { id: twin.id, ...(twin.cat ? { cat: twin.cat } : {}), note: [twin.payee, twin.purpose, twin.note].filter(Boolean).join(' · ') } : { id: newId() };
+      const keep = twin ? { id: twin.id, ...(twin.cat ? { cat: twin.cat } : {}), ...extras(twin), note: [twin.payee, twin.purpose, twin.note].filter(Boolean).join(' · ') } : { id: newId() };
       if (twin) replaced.push(twin.id);
       added.push({ ...t, ...keep, acc: accId, fmt });
     }
@@ -548,7 +557,7 @@ const Core = (() => {
   function joinTxs(txs, oldId, id) {
     const o = txs.find(t => t.id === oldId), t = txs.find(x => x.id === id); if (!o || !t) return txs;
     const note = (o.fmt === 'hand' ? [o.payee, o.purpose, o.note] : [o.note]).filter(Boolean).join(' · ');
-    return txs.filter(x => x !== o).map(x => x === t ? { ...t, id: o.id, ...(o.cat ? { cat: o.cat } : {}), ...(note ? { note } : {}) } : x);
+    return txs.filter(x => x !== o).map(x => x === t ? { ...t, id: o.id, ...(o.cat ? { cat: o.cat } : {}), ...extras(o), ...(note ? { note } : {}) } : x);
   }
 
   // ---------- Diktierte Einträge ----------
@@ -674,25 +683,42 @@ const Core = (() => {
       for (const c of clusters(g, 0.12)) if (!accept(c)) for (const d of clusters(c, 0.001)) if (d.length < c.length) accept(d);
     }
     for (const c of out) { // eigene Angaben hängen an einer Buchung des Vertrags und überstehen so neue Importe
-      const meta = state.contracts.find(m => c.ids.includes(m.tx)); if (meta) Object.assign(c, { meta, hidden: !!meta.hidden, name: meta.name || '', deadline: meta.deadline || '', note: meta.note || '' });
+      const meta = state.contracts.find(m => c.ids.includes(m.tx)); if (meta) Object.assign(c, { meta, hidden: !!meta.hidden, name: meta.name || '', deadline: meta.deadline || '', note: meta.note || '', until: meta.until || '' });
       c.title = c.name || c.payee;
     }
     return out.sort((a, b) => a.perMonth - b.perMonth);
   }
+  const ended = c => !!c.until && c.next > c.until; // gekündigt oder letzte Rate gezahlt
   function upcoming(contracts, from, to) {
     const out = [];
     for (const c of contracts) if (c.active && !c.hidden) {
-      let d = c.next, i = 0; const dom = +c.next.slice(8);
+      let d = c.next, i = 0; const dom = +c.next.slice(8); if (ended(c)) continue;
       if (d <= from) { out.push({ date: addDays(from, 1), cents: c.cents, c, late: true }); d = addMonths(c.next, c.months, dom); i = 1; }
-      while (d <= to && i++ < 60) { if (d > from) out.push({ date: d, cents: c.cents, c }); d = addMonths(d, c.months, dom); }
+      if (!c.months) { if (d > from) out.push({ date: d, cents: c.cents, c }); continue; } // einmalig
+      while (d <= to && (!c.until || d <= c.until) && i++ < 60) { if (d > from) out.push({ date: d, cents: c.cents, c }); d = addMonths(d, c.months, dom); }
     }
     return out.filter(x => x.date <= to).sort((a, b) => a.date < b.date ? -1 : 1);
+  }
+  // Geplante Zahlungen verhalten sich wie Verträge ohne Buchungen. months 0 heißt einmalig.
+  // Ein Termin gilt als erledigt, wenn eine passende Buchung da ist, der Mensch ihn abhakt oder er mehr als 10 Tage zurückliegt.
+  function plannedItems(state, detected, asOf) {
+    const used = new Set(), inContract = new Set(detected.flatMap(c => c.ids));
+    return [...state.planned || []].sort((a, b) => a.date < b.date ? -1 : 1).map(p => {
+      const me = { payee: p.name }, near = (t, share) => Math.sign(t.cents) === Math.sign(p.cents) && Math.abs(t.cents - p.cents) <= Math.abs(p.cents) * share;
+      const paid = d => { const t = state.txs.find(t => !used.has(t.id) && t.date >= addDays(d, -5) && t.date <= addDays(d, 10) && t.date >= (p.created || '') && (t.cents === p.cents && !inContract.has(t.id) || near(t, .3) && shares(t, me))); if (t) used.add(t.id); return !!t; };
+      const settled = d => d < addDays(asOf, -10) || (p.done || []).includes(d) || paid(d), dom = +p.date.slice(8);
+      let d = p.date, i = 0, over = false;
+      while (!over && settled(d)) { if (!p.months || ++i > 1200) over = true; else { d = addMonths(p.date, i * p.months, dom); if (p.until && d > p.until) over = true; } }
+      const twin = p.months && detected.find(c => c.active && !c.hidden && c.months === p.months && near(c, .1) && shares(c, me)); // die App erkennt die Zahlung inzwischen selbst
+      let left = null; if (p.until && !over) { left = 0; for (let k = i, x = d; x <= p.until && left < 1200; x = addMonths(p.date, ++k * p.months, dom)) left++; }
+      return { key: 'plan:' + p.id, planned: p, ids: [], payee: p.name, title: p.name, cat: p.cat, months: p.months, cents: p.cents, first: '9999-12-31', last: '', next: d, until: p.until || '', left, over, twin: twin ? twin.title : '', active: !over && !twin, transfer: false, change: 0, perMonth: p.months ? Math.round(p.cents / p.months) : 0, acc: p.acc };
+    });
   }
   // Frei verfügbar = Kontostand minus erwartete Abbuchungen bis zum nächsten Gehalt (sonst Monatsende)
   function available(state, contracts, asOf) {
     const accs = state.accounts.filter(a => a.kind !== 'spar'), ids = new Set(accs.map(a => a.id));
     const known = accs.filter(a => a.anchor), monthEnd = asOf.slice(0, 7) + '-' + lastOfMonth(asOf.slice(0, 7));
-    const salary = contracts.filter(c => c.cents > 0 && c.active && !c.hidden && c.months === 1 && c.cat !== 'Kapitalerträge' && isIncome(state, c.cat) && ids.has(c.acc)).sort((a, b) => b.cents - a.cents)[0];
+    const salary = contracts.filter(c => c.cents > 0 && c.active && !c.hidden && !ended(c) && c.months === 1 && c.cat !== 'Kapitalerträge' && isIncome(state, c.cat) && ids.has(c.acc)).sort((a, b) => b.cents - a.cents)[0];
     const pay = salary && upcoming([salary], asOf, addMonths(asOf, 2)).find(x => !x.late); // verspätetes Gehalt: vorsichtig bis zum nächsten rechnen
     const until = pay ? pay.date : addDays(monthEnd, 1);
     const due = upcoming(contracts.filter(c => ids.has(c.acc) && c.cents < 0), asOf, addDays(until, -1));
@@ -700,6 +726,22 @@ const Core = (() => {
     const days = Math.max(1, toDay(until) - toDay(asOf));
     return { known: known.length, missing: accs.filter(a => !a.anchor && a.kind !== 'bar'), balance, fixed, free: balance + fixed, until, salary, due, days };
   }
+
+  // ---------- Aufgeteilte Buchungen ----------
+  // t.split nennt Teile mit eigener Kategorie, der Rest behält die Kategorie der Buchung. Für Auswertungen werden daraus einzelne Buchungen.
+  // Kontostände, Verträge und Import rechnen weiter mit der ganzen Buchung.
+  function spread(state, cats) {
+    if (!state.txs.some(t => t.split)) return { state, cats };
+    const txs = [], out = new Map(cats); out.toSaving = cats.toSaving; out.maybe = cats.maybe; out.unsure = cats.unsure;
+    for (const t of state.txs) {
+      if (!t.split) { txs.push(t); continue; }
+      const { split, ...own } = t, rest = split.reduce((n, x) => n - x.cents, t.cents);
+      if (rest) txs.push({ ...own, cents: rest });
+      split.forEach((x, i) => { const id = t.id + '#' + i; out.set(id, x.cat); txs.push({ ...own, id, cents: x.cents, part: true }); });
+    }
+    return { state: { ...state, txs }, cats: out };
+  }
+  const validSplit = (cents, split) => split.every(x => x.cents && Math.sign(x.cents) === Math.sign(cents)) && split.reduce((n, x) => n + Math.abs(x.cents), 0) <= Math.abs(cents);
 
   // ---------- Auswertung ----------
   // Einnahmen, Konsumausgaben und Sparen/Anlegen getrennt. Umbuchungen zählen nirgends.
@@ -728,6 +770,24 @@ const Core = (() => {
   const shiftMonth = (ym, n) => addMonths(ym + '-01', n).slice(0, 7);
   const months = state => { const s = [...new Set(state.txs.map(t => t.date.slice(0, 7)))].sort(); if (!s.length) return []; const out = []; for (let m = s[0]; m <= s[s.length - 1]; m = shiftMonth(m, 1)) out.push(m); return out; };
 
+  // Verlauf einer Kategorie über die letzten n Monate bis ym, dazu die Händler mit den höchsten Beträgen
+  function catTrend(state, cats, cat, ym, n = 12) {
+    const list = months(state).filter(m => m <= ym).slice(-n), key = isIncome(state, cat) ? 'inCat' : 'byCat', rows = list.map(m => { const s = monthStats(state, cats, m); return { m, v: cat === SAVE ? s.saved : s[key][cat] || 0 }; });
+    const sign = key === 'inCat' ? 1 : -1, by = new Map();
+    for (const t of state.txs) { const m = t.date.slice(0, 7); if (cats.get(t.id) !== cat || m < list[0] || m > ym) continue; const k = groupKey(t).slice(1), s = by.get(k) || { name: t.payee, n: 0, cents: 0 }; if (Math.sign(t.cents) === sign) s.n++; s.cents += sign * t.cents; by.set(k, s); }
+    return { rows, shops: [...by.values()].filter(s => s.cents > 0).sort((a, b) => b.cents - a.cents) };
+  }
+  // Sammlungen (z. B. ein Urlaub) fassen Buchungen über Kategorien und Monate hinweg zusammen
+  function tagStats(state, cats) {
+    const by = new Map();
+    for (const t of state.txs) if (t.tag) {
+      const s = by.get(t.tag) || { tag: t.tag, n: 0, cents: 0, from: t.date, to: t.date, byCat: {} }, c = cats.get(t.id); by.set(t.tag, s);
+      if (!t.part) s.n++; if (t.date < s.from) s.from = t.date; if (t.date > s.to) s.to = t.date;
+      if (c !== 'Umbuchung' && !isIncome(state, c)) { s.cents -= t.cents; s.byCat[c] = (s.byCat[c] || 0) - t.cents; }
+    }
+    return [...by.values()].sort((a, b) => a.to < b.to ? 1 : -1);
+  }
+
   // Durchschnitt der letzten vollen Monate mit Daten (höchstens n) vor ym
   function average(state, cats, ym, n = 3) {
     const have = new Set(months(state)), first = state.txs.reduce((a, t) => t.date < a ? t.date : a, '9999'), list = [];
@@ -744,7 +804,7 @@ const Core = (() => {
     const keep = t => { const mine = t.date.startsWith(period); if (!mine && !t.date.startsWith(prev)) return false; if (!year) return mine || !running || t.date.slice(8) <= last; const m = t.date.slice(5, 7); return both(m) && (!running || t.date.slice(5) <= asOf.slice(5)); };
     const cut = { ...state, txs: state.txs.filter(keep) }, b = periodStats(cut, cats, prev), ca = year ? periodStats(cut, cats, period) : a, n = year ? new Set(cut.txs.map(t => t.date.slice(5, 7))).size : 0, partial = year ? running || n < 12 : running && last !== '31';
     const spend = state.txs.filter(t => t.date.startsWith(period) && t.cents < 0 && !isIncome(state, cats.get(t.id)) && cats.get(t.id) !== SAVE && cats.get(t.id) !== 'Umbuchung');
-    const shops = {}; for (const t of spend) { const k = groupKey(t).slice(1).split('|')[0], s = shops[k] = shops[k] || { name: t.payee, n: 0, cents: 0 }; s.n++; s.cents -= t.cents; }
+    const shops = {}; for (const t of spend) { const k = groupKey(t).slice(1).split('|')[0], s = shops[k] = shops[k] || { name: t.payee, n: 0, cents: 0 }; if (!t.part) s.n++; s.cents -= t.cents; }
     const list = Object.values(shops), changes = [...new Set([...Object.keys(ca.byCat), ...Object.keys(b.byCat)])].map(c => ({ cat: c, diff: (ca.byCat[c] || 0) - (b.byCat[c] || 0) })).sort((x, y) => Math.abs(y.diff) - Math.abs(x.diff));
     const inCon = new Set(contracts.filter(c => !c.hidden).flatMap(c => c.ids)), once = spend.filter(t => !inCon.has(t.id)), first = new Map(); for (const t of state.txs) if (!first.has(t.acc) || t.date < first.get(t.acc)) first.set(t.acc, t.date);
     return { period, prev, a, b: b.count ? b : null, diff: ca.expense - b.expense, partial, months: n, rate: a.income > 0 ? a.net / a.income : null, biggest: [...(once.length ? once : spend)].sort((x, y) => x.cents - y.cents)[0] || null,
@@ -769,7 +829,7 @@ const Core = (() => {
 
   // Monatsplan: erwartete Einnahmen, Verträge und Budgets. In jeder Kategorie zählt der höhere Wert aus Budget und Verträgen, damit nichts doppelt abgezogen wird.
   function plan(state, contracts) {
-    const live = contracts.filter(c => c.active && !c.hidden && !c.transfer), income = live.filter(c => c.cents > 0).reduce((s, c) => s + c.perMonth, 0), fixed = {};
+    const live = contracts.filter(c => c.active && !c.hidden && !c.transfer && !ended(c)), income = live.filter(c => c.cents > 0).reduce((s, c) => s + c.perMonth, 0), fixed = {};
     for (const c of live) if (c.cents < 0) fixed[c.cat] = (fixed[c.cat] || 0) - c.perMonth;
     const fix = Object.values(fixed).reduce((a, b) => a + b, 0), extra = Object.entries(state.budgets).reduce((s, [c, b]) => s + Math.max(0, b - (fixed[c] || 0)), 0);
     return { income, fixed: fix, byCat: fixed, budgets: extra, rest: income - fix - extra };
@@ -783,8 +843,9 @@ const Core = (() => {
     { id: 'tank', name: 'Tanken', mode: 'avg', cents: 0, cats: ['Tanken'] },
     { id: 'spar', name: 'Sparen', mode: 'auto', cents: 0, cats: [SAVE] },
     { id: 'frei', name: 'Freies Geld', mode: 'rest', cents: 0, cats: [] }];
-  function potStats(state, cats, contracts, ym, asOf) {
-    const pots = state.pots.map(p => ({ ...p, spent: 0, due: 0 })), rest = pots.find(p => p.mode === 'rest'), forCat = c => pots.find(p => p.cats.includes(c)) || rest;
+  // Mit Übertrag nimmt ein Topf mit eigenem Betrag Übriges und zu viel Ausgegebenes in den nächsten Monat mit, gerechnet ab carryFrom.
+  function potStats(state, cats, contracts, ym, asOf, bare) {
+    const pots = state.pots.map(p => ({ ...p, spent: 0, due: 0, planned: 0, over: 0 })), rest = pots.find(p => p.mode === 'rest'), forCat = c => pots.find(p => p.cats.includes(c)) || rest;
     const byContract = pots.find(p => p.contracts), kind = new Map(state.accounts.map(a => [a.id, a.kind])), stats = monthStats(state, cats, ym), live = contracts.filter(c => !c.hidden);
     const inContract = new Set(live.filter(c => !c.transfer).flatMap(c => c.ids)), potOf = (c, contract) => contract && byContract && c !== SAVE ? byContract : forCat(c);
     const into = {}, bought = {}, add = (o, k, v) => o[k] = (o[k] || 0) + v;
@@ -801,11 +862,14 @@ const Core = (() => {
     const current = ym === asOf.slice(0, 7);
     if (current) {
       const fed = new Set([...(cats.toSaving || new Map()).values()]);
-      for (const x of upcoming(live.filter(c => c.cents < 0), asOf, ym + '-' + pad(lastOfMonth(ym)))) { if (x.c.cat === SAVE && kind.get(x.c.acc) === 'spar' && fed.has(x.c.acc)) continue; (x.c.transfer ? forCat(SAVE) : potOf(x.c.cat, true)).due -= x.cents; }
+      for (const x of upcoming(live.filter(c => c.cents < 0), asOf, ym + '-' + pad(lastOfMonth(ym)))) { if (x.c.cat === SAVE && kind.get(x.c.acc) === 'spar' && fed.has(x.c.acc)) continue; const pot = x.c.transfer ? forCat(SAVE) : potOf(x.c.cat, !x.c.planned); pot.due -= x.cents; if (x.c.planned && pot.mode !== 'auto') pot.planned -= x.cents; }
     }
+    if (bare) return { pots };
+    const first = state.txs.reduce((a, t) => t.date < a ? t.date : a, '9999').slice(0, 7), roll = pots.filter(p => p.carry && p.mode === 'fix' && p.carryFrom < ym);
+    if (roll.length) for (let i = 1; i <= 24; i++) { const m = shiftMonth(ym, -i), on = roll.filter(p => m >= p.carryFrom && m >= first); if (!on.length) break; const past = potStats(state, cats, contracts, m, asOf, true).pots; for (const p of on) p.over += p.cents - past.find(x => x.id === p.id).spent; }
     const income = state.potIncome || (current ? Math.max(stats.income + upcoming(live.filter(c => c.cents > 0 && isIncome(state, c.cat)), asOf, ym + '-' + pad(lastOfMonth(ym))).reduce((s, x) => s + x.cents, 0), plan(state, contracts).income) : stats.income); const avg = average(state, cats, ym); let used = 0;
-    for (const p of pots) if (p !== rest) { const typical = p.mode === 'avg' && avg.months.length >= 2 ? Math.round(p.cats.reduce((s, c) => s + (avg.byCat[c] || 0), 0) / 1000) * 1000 : 0; p.basis = typical > 0; p.budget = p.mode === 'fix' ? p.cents : typical > 0 ? typical : Math.max(0, p.spent + p.due); used += Math.max(p.budget, p.spent); } // was ein Topf überzieht, fehlt beim freien Geld
-    rest.budget = income - used; for (const p of pots) p.left = p.budget - p.spent;
+    for (const p of pots) if (p !== rest) { const typical = p.mode === 'avg' && avg.months.length >= 2 ? Math.round(p.cats.reduce((s, c) => s + (avg.byCat[c] || 0), 0) / 1000) * 1000 : 0; p.basis = typical > 0; p.budget = p.mode === 'fix' ? p.cents + p.over : typical > 0 ? typical : Math.max(0, p.spent + p.due); p.share = Math.max(p.budget - p.over, p.spent + p.planned - Math.max(0, p.over)); used += p.share; } // was ein Topf überzieht, fehlt beim freien Geld
+    rest.budget = income - used; rest.share = Math.max(0, rest.budget, rest.spent); for (const p of pots) p.left = p.budget - p.spent - p.planned;
     return { income, pots, rest, days: current ? lastOfMonth(ym) - +asOf.slice(8) + 1 : 0 };
   }
 
@@ -816,15 +880,32 @@ const Core = (() => {
     return { accounts, assets, total: accounts + assets };
   }
 
+  // Wie viele Monate das Geld auf den Konten bei durchschnittlichen Ausgaben reicht. Das Depot zählt nicht mit, weil es schwankt.
+  function runway(state, cats, asOf) {
+    const avg = average(state, cats, asOf.slice(0, 7)), perMonth = Object.values(avg.byCat).reduce((a, b) => a + b, 0), cash = netWorth(state, asOf).accounts;
+    return avg.months.length && perMonth > 0 && cash > 0 ? { months: cash / perMonth, perMonth, cash } : null;
+  }
+  // Sparziel: Stand aus eigenen Einzahlungen oder aus einem verknüpften Konto oder Wert
+  function goalStats(state, g, asOf) {
+    const a = g.link && state.accounts.find(x => x.id === g.link), v = g.link && (state.assets || []).find(x => x.id === g.link), saved = a ? balanceAt(state, a, asOf) || 0 : v ? assetAt(v, asOf) : (g.entries || []).reduce((n, e) => n + e.cents, 0);
+    const left = Math.max(0, g.target - saved), months = g.date ? Math.max(1, Math.ceil((toDay(g.date) - toDay(asOf)) / 30.44)) : 0, need = g.date && left ? Math.ceil(left / months / 100) * 100 : 0;
+    return { saved, left, need, months, late: !!g.date && !!left && g.date <= asOf, done: saved >= g.target, eta: left && g.rate > 0 ? addMonths(asOf, Math.ceil(left / g.rate)) : '', enough: !g.rate || !need ? null : g.rate >= need };
+  }
+  // Tabelle für Excel und Numbers. Texte, die wie Formeln beginnen, werden entschärft.
+  function toCsv(state, cats) {
+    const name = new Map(state.accounts.map(a => [a.id, a.name])), v = spread(state, cats), cell = x => { x = String(x ?? '').replace(/\s+/g, ' ').trim(); if (/^[=+\-@]/.test(x)) x = "'" + x; return '"' + x.replace(/"/g, '""') + '"'; };
+    return '\uFEFF' + [['Datum', 'Betrag', 'Name', 'Verwendungszweck', 'Kategorie', 'Konto', 'Notiz', 'Sammlung'].join(';'), ...[...v.state.txs].sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0).map(t => [t.date.split('-').reverse().join('.'), (t.cents / 100).toFixed(2).replace('.', ','), ...[t.payee, t.purpose, v.cats.get(t.id), name.get(t.acc), t.note, t.tag].map(cell)].join(';'))].join('\r\n') + '\r\n';
+  }
+
   // Bringt gespeicherte Daten früherer Versionen auf den heutigen Stand. Ändert nur, was sicher ist, und darf beliebig oft laufen.
   function migrate(state) {
-    for (const k of ['assets', 'customCats', 'contracts', 'rules', 'self', 'notSelf', 'gone', 'noCats']) state[k] = state[k] || [];
+    for (const k of ['assets', 'customCats', 'contracts', 'rules', 'self', 'notSelf', 'gone', 'noCats', 'planned', 'goals']) state[k] = state[k] || [];
     state.budgets = state.budgets || {}; if (!state.pots) state.pots = defaultPots();
     for (const a of state.accounts) if (a.source === 'revolut' && MAIN.test(a.product || '')) a.product = 'Current';
     for (const t of state.txs) if (t.fmt === 'revolut' && t.hint === 'Umbuchung' && FROM.test(t.payee)) t.hint = '';
     return state;
   }
 
-  return { migrate, newThemes, addTheme, renameCat, removeCat, context, party, isPerson, personName, selfHint, joinTxs, deletedKey, toDay, fromDay, addDays, addMonths, lastOfMonth, parseDate, parseAmount, guessDecimal, norm, cleanIban, decode, parseCsv, parseCamt, parseMt940, parseFile, CATS, autoCategory, categorize, mergeTxs, parseSpoken, balanceAt, detectContracts, intervalName, INTERVALS, upcoming, available, monthStats, periodStats, shiftMonth, months, average, recap, forecast, plan, defaultPots, potStats, netWorth, assetAt, transferPairs, groupKey, isIncome, SAVE };
+  return { spread, validSplit, plannedItems, catTrend, tagStats, runway, goalStats, toCsv, migrate, newThemes, addTheme, renameCat, removeCat, context, party, isPerson, personName, selfHint, joinTxs, deletedKey, toDay, fromDay, addDays, addMonths, lastOfMonth, parseDate, parseAmount, guessDecimal, norm, cleanIban, decode, parseCsv, parseCamt, parseMt940, parseFile, CATS, autoCategory, categorize, mergeTxs, parseSpoken, balanceAt, detectContracts, intervalName, INTERVALS, upcoming, ended, available, monthStats, periodStats, shiftMonth, months, average, recap, forecast, plan, defaultPots, potStats, netWorth, assetAt, transferPairs, groupKey, isIncome, SAVE };
 })();
 if (typeof module !== 'undefined') module.exports = Core;
